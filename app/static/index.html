@@ -1,0 +1,2678 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI-DOC Translator — Context-Aware Multilingual Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <style>
+    :root {
+      --font-display: 'Space Grotesk', 'Plus Jakarta Sans', system-ui, sans-serif;
+      --font-sans: 'Plus Jakarta Sans', 'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif;
+      --font-reader: 'IBM Plex Sans', 'Noto Sans', 'Nirmala UI', 'Segoe UI', system-ui, sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Code', monospace;
+      --bg-0: #09090b;
+      --bg-1: #0c0c0e;
+      --surface: #121215;
+      --surface-elevated: #18181b;
+      --surface-light: #1e1e22;
+      --border: #27272a;
+      --border-strong: #3f3f46;
+      --text: #f4f4f5;
+      --muted: #a1a1aa;
+      --accent: #fafafa;
+      --accent-2: #d4d4d8;
+      --accent-hover: #e4e4e7;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+      --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      font-style: normal;
+      background: linear-gradient(180deg, var(--bg-0) 0%, #0d0d10 100%);
+      color: var(--text);
+      min-height: 100vh;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      text-rendering: optimizeLegibility;
+    }
+
+    .container { position: relative; z-index: 1; max-width: 1460px; margin: 0 auto; padding: 20px 24px 80px; }
+
+    /* Subtle executive monochrome ambient background animation */
+    .bg-ambient {
+      position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden;
+    }
+    .bg-grid {
+      position: absolute; inset: 0;
+      background-image:
+        linear-gradient(to right, rgba(255, 255, 255, 0.028) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.028) 1px, transparent 1px);
+      background-size: 52px 52px;
+      mask-image: radial-gradient(ellipse 80% 65% at 50% 15%, #000 35%, transparent 100%);
+      -webkit-mask-image: radial-gradient(ellipse 80% 65% at 50% 15%, #000 35%, transparent 100%);
+    }
+    .bg-orb {
+      position: absolute; border-radius: 50%; filter: blur(85px); will-change: transform;
+    }
+    .bg-orb-1 {
+      width: 520px; height: 520px; top: -180px; left: 16%;
+      background: radial-gradient(circle, rgba(255, 255, 255, 0.06) 0%, transparent 70%);
+      animation: orbDriftA 22s ease-in-out infinite alternate;
+    }
+    .bg-orb-2 {
+      width: 460px; height: 460px; bottom: -160px; right: 12%;
+      background: radial-gradient(circle, rgba(161, 161, 170, 0.055) 0%, transparent 70%);
+      animation: orbDriftB 28s ease-in-out infinite alternate;
+    }
+    @keyframes orbDriftA {
+      from { transform: translate3d(0, 0, 0) scale(1); }
+      to { transform: translate3d(90px, 55px, 0) scale(1.08); }
+    }
+    @keyframes orbDriftB {
+      from { transform: translate3d(0, 0, 0) scale(1); }
+      to { transform: translate3d(-85px, -60px, 0) scale(1.06); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .bg-orb { animation: none; }
+    }
+
+    header {
+      display: flex; flex-direction: column; align-items: center; text-align: center;
+      gap: 12px; margin-bottom: 22px; padding: 8px 0 18px; border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+    .brand-title-row { display: inline-flex; align-items: center; gap: 12px; }
+    .brand-mark {
+      width: 40px; height: 40px; border-radius: 10px;
+      background: #fafafa;
+      font-family: var(--font-display);
+      display: grid; place-items: center; font-weight: 700; font-size: 1rem;
+      letter-spacing: -0.04em;
+      color: #09090b; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+      flex-shrink: 0;
+    }
+    .brand h1 {
+      margin: 0; font-family: var(--font-display); font-size: 1.72rem;
+      font-weight: 700; letter-spacing: -0.03em; color: #fafafa;
+    }
+    .brand p { margin: 0; color: var(--muted); font-size: 0.88rem; letter-spacing: -0.005em; max-width: 720px; }
+    .header-actions {
+      display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; align-items: center;
+    }
+
+    /* Dedicated Monochrome Login Card */
+    .login-card {
+      max-width: 440px; margin: 28px auto 32px; padding: 28px 26px;
+      background: linear-gradient(180deg, #141418 0%, #101013 100%);
+      border: 1px solid var(--border-strong);
+      border-radius: 18px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+      animation: fadeSlideUp 0.3s var(--ease-spring);
+    }
+    .login-head { text-align: center; margin-bottom: 18px; }
+    .login-head .brand-mark { margin: 0 auto 12px; width: 46px; height: 46px; font-size: 1.1rem; }
+    .auth-divider {
+      display: flex; align-items: center; gap: 12px;
+      margin: 16px 0 12px; color: var(--muted);
+      font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.08em;
+    }
+    .auth-divider::before, .auth-divider::after {
+      content: ''; flex: 1; height: 1px; background: var(--border);
+    }
+    .btn-google {
+      width: 100%; display: flex; align-items: center; justify-content: center; gap: 10px;
+      padding: 10px 14px; border-radius: 10px; cursor: pointer;
+      background: var(--surface-elevated); color: var(--text);
+      border: 1px solid var(--border-strong);
+      font-family: var(--font-sans); font-size: 0.9rem; font-weight: 600;
+      transition: transform 0.16s var(--ease-spring), background 0.16s, border-color 0.2s;
+    }
+    .btn-google:hover:not(:disabled) {
+      background: #27272a; border-color: #71717a; transform: translateY(-1px);
+    }
+    .btn-google:disabled { opacity: 0.55; cursor: not-allowed; }
+    .google-gsi-wrap {
+      display: flex; justify-content: center; min-height: 44px;
+    }
+    .auth-setup-note {
+      margin-top: 10px; padding: 10px 12px; border-radius: 10px;
+      background: #0e0e11; border: 1px solid var(--border);
+      color: var(--muted); font-size: 0.78rem; line-height: 1.48;
+    }
+    .auth-setup-note code {
+      font-family: var(--font-mono); color: #e4e4e7; font-size: 0.73rem;
+      background: #18181b; padding: 1px 5px; border-radius: 4px;
+    }
+    .user-avatar {
+      width: 19px; height: 19px; border-radius: 50%; object-fit: cover;
+      border: 1px solid var(--border-strong); flex-shrink: 0;
+    }
+
+    .pill {
+      display: inline-flex; align-items: center; gap: 7px; padding: 7px 13px;
+      border-radius: 999px; font-size: 0.78rem; font-weight: 500;
+      font-family: var(--font-sans);
+      background: var(--surface-elevated); border: 1px solid var(--border); color: var(--text);
+      transition: transform 0.18s var(--ease-spring), border-color 0.2s, background 0.2s;
+    }
+    #statusPill, #pctText { font-family: var(--font-mono); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+    a.pill:hover, button.pill:hover { border-color: var(--border-strong); background: #27272a; transform: translateY(-1px); }
+    .dot {
+      width: 8px; height: 8px; border-radius: 50%; background: var(--success);
+      box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.2);
+    }
+    .dot.warn { background: var(--warning); box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.2); }
+
+    .studio-stepper {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 10px; margin-bottom: 18px; padding: 10px 14px;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 14px; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+    }
+    .stepper-pills {
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    }
+    .step-tab {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 8px 14px; border-radius: 999px;
+      background: #0e0e11; border: 1px solid var(--border);
+      color: var(--muted); font-size: 0.82rem; font-weight: 600;
+      cursor: pointer; transition: all 0.2s var(--ease-spring);
+    }
+    .step-tab:hover:not(:disabled) {
+      color: var(--text); border-color: var(--border-strong); background: #1c1c21;
+    }
+    .step-tab.active {
+      background: #fafafa; color: #09090b; border-color: #ffffff;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+    }
+    .step-tab.done:not(.active) {
+      color: #bbf7d0; border-color: rgba(34, 197, 94, 0.4); background: rgba(34, 197, 94, 0.1);
+    }
+    .step-tab:disabled { opacity: 0.45; cursor: not-allowed; }
+    .step-num {
+      width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center;
+      font-family: var(--font-mono); font-size: 0.72rem; font-weight: 700;
+      background: rgba(255, 255, 255, 0.08);
+    }
+    .step-tab.active .step-num { background: #09090b; color: #fafafa; }
+    .step-tab .pulse-mini {
+      width: 7px; height: 7px; border-radius: 50%; background: var(--success);
+      animation: pulseRing 1.4s ease-out infinite;
+    }
+    @keyframes pulseRing {
+      0% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.65); }
+      70% { box-shadow: 0 0 0 7px rgba(34, 197, 94, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); }
+    }
+
+    /* Stage 1: Upload Hero + Clean Aligned Config Grid */
+    .stage-window {
+      animation: stageEnter 0.34s var(--ease-spring);
+    }
+    @keyframes stageEnter {
+      from { opacity: 0; transform: translateY(10px) scale(0.992); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .setup-layout {
+      display: grid;
+      grid-template-columns: minmax(320px, 1fr) minmax(300px, 380px);
+      gap: 20px; align-items: start;
+    }
+    .setup-layout.expanded {
+      grid-template-columns: minmax(340px, 0.92fr) minmax(420px, 1.38fr);
+    }
+    .studio-pane {
+      background: #0e0e11;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+    }
+    .studio-pane label:first-child { margin-top: 0; }
+    .config-section-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start;
+    }
+    .workspace-grid { display: grid; grid-template-columns: 350px 1fr; gap: 20px; align-items: start; }
+    @media (max-width: 1080px) {
+      .setup-layout, .setup-layout.expanded { grid-template-columns: 1fr; }
+      .workspace-grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 720px) {
+      .config-section-grid { grid-template-columns: 1fr; }
+    }
+
+    /* Upload Scanning Animation */
+    .upload-scan-bar {
+      margin-top: 12px; padding: 12px 14px; border-radius: 12px;
+      background: #141418; border: 1px solid var(--border-strong);
+      display: flex; align-items: center; gap: 12px;
+      animation: fadeSlideUp 0.24s var(--ease-spring);
+    }
+    .spinner-ring {
+      width: 22px; height: 22px; border-radius: 50%; flex-shrink: 0;
+      border: 2.5px solid rgba(255, 255, 255, 0.16);
+      border-top-color: #fafafa;
+      animation: spinLoader 0.85s linear infinite;
+    }
+    @keyframes spinLoader {
+      to { transform: rotate(360deg); }
+    }
+
+    /* Stage 2: Dedicated Live Execution Window */
+    .exec-window {
+      max-width: 820px; margin: 12px auto 0; padding: 30px 28px;
+      text-align: center;
+    }
+    .exec-visual {
+      position: relative; width: 96px; height: 96px; margin: 4px auto 18px;
+      display: grid; place-items: center;
+    }
+    .exec-ring {
+      position: absolute; inset: 0; border-radius: 50%;
+      border: 2px solid rgba(255, 255, 255, 0.08);
+      border-top-color: #fafafa; border-right-color: rgba(250, 250, 250, 0.45);
+      animation: spinLoader 1.25s cubic-bezier(0.5, 0.15, 0.5, 0.85) infinite;
+    }
+    .exec-ring-inner {
+      position: absolute; inset: 12px; border-radius: 50%;
+      border: 2px dashed rgba(161, 161, 170, 0.35);
+      animation: spinLoader 4.5s linear infinite reverse;
+    }
+    .exec-doc-icon {
+      width: 44px; height: 44px; border-radius: 12px;
+      background: #18181b; border: 1px solid var(--border-strong);
+      display: grid; place-items: center; color: #fafafa;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5);
+    }
+    .exec-visual.paused .exec-ring,
+    .exec-visual.paused .exec-ring-inner { animation-play-state: paused; border-top-color: var(--danger); }
+    .progress-bar.animating {
+      position: relative;
+      background: linear-gradient(90deg, #71717a 0%, #fafafa 50%, #a1a1aa 100%);
+      background-size: 200% 100%;
+      animation: progressShimmer 1.8s linear infinite;
+    }
+    @keyframes progressShimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+    .exec-meta-row {
+      display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 10px 0 18px;
+    }
+    .exec-stages-grid {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 16px; text-align: left;
+    }
+    @media (max-width: 720px) {
+      .exec-stages-grid { grid-template-columns: 1fr 1fr; }
+    }
+    .exec-stage-card {
+      padding: 12px; border-radius: 12px; border: 1px solid var(--border);
+      background: #0e0e11; transition: all 0.25s var(--ease-spring);
+    }
+    .exec-stage-card.active {
+      border-color: #a1a1aa; background: #18181d;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+    }
+    .exec-stage-card.done {
+      border-color: rgba(34, 197, 94, 0.45); background: rgba(34, 197, 94, 0.08);
+    }
+    .exec-stage-title {
+      font-family: var(--font-mono); font-size: 0.74rem; font-weight: 600; color: var(--text);
+    }
+    .exec-stage-sub {
+      font-size: 0.74rem; color: var(--muted); margin-top: 4px;
+    }
+
+    /* Stage 3: Dedicated Results & Download Window */
+    .result-hero {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 14px; padding-bottom: 16px; margin-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+    .result-insights-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 16px;
+    }
+    @media (max-width: 900px) {
+      .result-insights-grid { grid-template-columns: 1fr; }
+    }
+    .downloads-bar {
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+      padding: 14px 16px; margin-bottom: 16px; border-radius: 14px;
+      background: #0e0e11; border: 1px solid var(--border-strong);
+    }
+    .btn-download-primary {
+      background: #fafafa; color: #09090b; border: 1px solid #ffffff;
+      padding: 10px 16px; font-weight: 700; display: inline-flex; align-items: center; gap: 8px;
+    }
+    .btn-download-primary:hover:not(:disabled) {
+      background: #e4e4e7; transform: translateY(-1px);
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      transition: border-color 0.25s var(--ease-spring), box-shadow 0.25s var(--ease-spring);
+    }
+    .card h2 {
+      margin: 0 0 14px; font-family: var(--font-display); font-size: 1.08rem;
+      font-weight: 600; letter-spacing: -0.02em; color: #fafafa;
+    }
+
+    label {
+      display: block; font-size: 0.77rem; font-weight: 600; letter-spacing: 0.01em;
+      color: var(--muted); margin: 12px 0 5px;
+    }
+
+    input[type="text"], input[type="password"], input[type="email"], input[type="search"], select, textarea {
+      width: 100%; padding: 9px 12px; border-radius: 10px;
+      border: 1px solid var(--border); background: #09090b;
+      color: var(--text); font-size: 0.9rem; outline: none; font-family: inherit;
+      transition: border-color 0.2s, box-shadow 0.2s, transform 0.15s var(--ease-spring);
+    }
+    input:focus, select:focus, textarea:focus {
+      border-color: #71717a;
+      box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.12);
+    }
+    textarea { resize: vertical; min-height: 66px; }
+
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .lang-row { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: end; }
+    .swap-btn {
+      width: 38px; height: 38px; padding: 0; border-radius: 10px;
+      background: var(--surface-elevated); border: 1px solid var(--border);
+      color: var(--text); display: grid; place-items: center; font-size: 1rem;
+    }
+    .swap-btn:hover { background: #27272a; border-color: var(--border-strong); }
+
+    .checkbox-row {
+      display: flex; align-items: center; gap: 9px; margin-top: 11px;
+      font-size: 0.86rem; color: var(--text); cursor: pointer; user-select: none;
+    }
+    .checkbox-row input { width: 16px; height: 16px; accent-color: #e4e4e7; cursor: pointer; }
+
+    /* Tactile / Haptic-feeling micro-interactions */
+    button {
+      cursor: pointer; border: none; border-radius: 10px; padding: 10px 15px;
+      font-family: var(--font-sans); font-size: 0.88rem; font-weight: 600; letter-spacing: -0.01em;
+      transition: transform 0.14s var(--ease-spring), background 0.2s, box-shadow 0.2s, border-color 0.2s, opacity 0.2s;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    button:active:not(:disabled) { transform: scale(0.965); }
+    .btn-primary {
+      background: #fafafa;
+      color: #09090b; width: 100%; margin-top: 16px; padding: 11px 16px;
+      border: 1px solid #ffffff;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+    }
+    .btn-primary:hover:not(:disabled) {
+      background: #e4e4e7;
+      transform: translateY(-1px);
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+    }
+    .btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-secondary {
+      background: var(--surface-elevated); color: var(--text); border: 1px solid var(--border);
+    }
+    .btn-secondary:hover:not(:disabled) {
+      background: #27272a;
+      border-color: var(--border-strong);
+      transform: translateY(-1px);
+    }
+
+    .dropzone {
+      border: 1.5px dashed #3f3f46; border-radius: 12px; padding: 20px 16px;
+      text-align: center; cursor: pointer;
+      background: #0a0a0c;
+      transition: border-color 0.2s var(--ease-spring), background 0.2s, transform 0.2s var(--ease-spring);
+    }
+    .dropzone:hover, .dropzone.dragover {
+      border-color: #a1a1aa;
+      background: #16161a;
+      transform: scale(1.01);
+    }
+    .dropzone input { display: none; }
+
+    .quick-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .mini-chip {
+      font-size: 0.74rem; padding: 4px 9px; border-radius: 999px;
+      background: var(--surface-elevated); border: 1px solid var(--border);
+      color: var(--muted); cursor: pointer; font-weight: 500;
+      transition: all 0.15s var(--ease-spring);
+    }
+    .mini-chip:hover { color: #fafafa; border-color: var(--border-strong); background: #27272a; }
+    .mini-chip.active { color: #09090b; border-color: #fafafa; background: #fafafa; }
+
+    .progress-wrap {
+      background: #27272a; border-radius: 999px;
+      height: 9px; overflow: hidden; margin: 10px 0 12px;
+    }
+    .progress-bar {
+      height: 100%; width: 0%;
+      background: linear-gradient(90deg, #a1a1aa, #fafafa);
+      transition: width 0.4s var(--ease-spring);
+      border-radius: 999px;
+    }
+    .stage-steps {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 8px;
+    }
+    .stage-pill {
+      text-align: center; font-family: var(--font-mono); font-size: 0.7rem; padding: 5px 6px; border-radius: 8px;
+      border: 1px solid var(--border); color: var(--muted); background: #0e0e11;
+      transition: all 0.25s ease;
+    }
+    .stage-pill.active { color: #fafafa; border-color: #71717a; background: #27272a; }
+    .stage-pill.done { color: #bbf7d0; border-color: rgba(34,197,94,0.4); background: rgba(34,197,94,0.12); }
+
+    .context-box {
+      background: #18181b; border: 1px solid var(--border);
+      border-radius: 12px; padding: 14px 16px; margin-bottom: 14px;
+      animation: fadeSlideUp 0.28s var(--ease-spring);
+    }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .chip {
+      font-size: 0.76rem; padding: 4px 10px; border-radius: 999px;
+      background: #27272a; border: 1px solid #3f3f46; color: #e4e4e7;
+    }
+
+    .segment-card {
+      background: #141418; border: 1px solid var(--border);
+      border-radius: 12px; padding: 13px 15px; margin-bottom: 10px;
+      transition: border-color 0.2s, background 0.2s, transform 0.2s var(--ease-spring);
+      animation: fadeSlideUp 0.25s var(--ease-spring);
+    }
+    .segment-card:hover {
+      border-color: var(--border-strong);
+      background: #18181c;
+    }
+    .segment-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    @media (max-width: 720px) { .segment-compare { grid-template-columns: 1fr; } }
+    .segment-orig {
+      font-family: var(--font-reader);
+      font-size: 0.89rem; color: var(--muted); padding-right: 12px;
+      border-right: 1px solid var(--border); line-height: 1.62;
+    }
+    @media (max-width: 720px) { .segment-orig { border-right: none; border-bottom: 1px solid var(--border); padding: 0 0 8px 0; } }
+    .segment-trans {
+      font-family: var(--font-reader);
+      font-size: 0.97rem; line-height: 1.68; color: #fafafa; font-weight: 400;
+    }
+    .segment-expl {
+      margin-top: 9px; padding: 8px 11px; border-radius: 8px;
+      background: #18181b; border-left: 3px solid #a1a1aa;
+      font-family: var(--font-sans); font-style: normal;
+      font-size: 0.82rem; color: #d4d4d8; line-height: 1.5;
+    }
+
+    .downloads { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 16px; }
+    .auth-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .hidden { display: none !important; }
+    .muted { color: var(--muted); font-size: 0.84rem; }
+
+    .error-msg {
+      background: rgba(239, 68, 68, 0.14); border: 1px solid rgba(239, 68, 68, 0.45);
+      padding: 10px 12px; border-radius: 10px; color: #fecaca; margin-top: 10px; font-size: 0.86rem;
+    }
+
+    .tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+    .tab-btn {
+      flex: 1; padding: 7px 10px; font-size: 0.82rem; border-radius: 8px;
+      background: #0e0e11; border: 1px solid var(--border); color: var(--muted);
+    }
+    .tab-btn.active { background: #27272a; color: #fafafa; border-color: #52525b; }
+
+    .job-item {
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
+      margin-top: 8px; cursor: pointer; background: #0e0e11;
+      transition: background 0.18s, border-color 0.18s, transform 0.16s var(--ease-spring);
+    }
+    .job-item:hover { background: #18181c; border-color: var(--border-strong); transform: translateX(2px); }
+    .job-item.selected { border-color: #d4d4d8; background: #1e1e22; }
+
+    .toolbar {
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
+      margin-bottom: 10px;
+    }
+
+    .toast-stack {
+      position: fixed; bottom: 94px; right: 24px; z-index: 9999;
+      display: flex; flex-direction: column; gap: 8px; max-width: 340px;
+    }
+    .toast {
+      padding: 11px 14px; border-radius: 10px; font-size: 0.86rem; font-weight: 500;
+      background: #141418; border: 1px solid var(--border-strong);
+      color: var(--text); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+      animation: fadeSlideUp 0.22s var(--ease-spring);
+    }
+    .toast.ok { border-color: rgba(34, 197, 94, 0.5); }
+    .toast.err { border-color: rgba(239, 68, 68, 0.55); color: #fecaca; }
+
+    /* Dedicated Floating AI Chat Assistant Icon & Drawer */
+    .chat-fab {
+      position: fixed; right: 24px; bottom: 24px; z-index: 9500;
+      width: 56px; height: 56px; border-radius: 50%;
+      background: #fafafa;
+      color: #09090b; border: 1px solid #d4d4d8;
+      display: grid; place-items: center; cursor: pointer;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.65);
+      transition: transform 0.2s var(--ease-spring), background 0.2s, box-shadow 0.2s ease;
+    }
+    .chat-fab:hover { transform: translateY(-3px) scale(1.04); background: #e4e4e7; box-shadow: 0 16px 36px rgba(0, 0, 0, 0.75); }
+    .chat-fab:active { transform: scale(0.95); }
+
+    .chat-drawer {
+      position: fixed; right: 24px; bottom: 94px; z-index: 9600;
+      width: min(410px, calc(100vw - 28px)); height: min(560px, calc(100vh - 120px));
+      display: flex; flex-direction: column;
+      background: #121215; border: 1px solid var(--border-strong);
+      border-radius: 16px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75);
+      overflow: hidden;
+      animation: fadeSlideUp 0.22s var(--ease-spring);
+    }
+    .chat-head {
+      padding: 13px 16px; border-bottom: 1px solid var(--border);
+      display: flex; justify-content: space-between; align-items: center; gap: 10px;
+      background: #18181b;
+    }
+    .chat-subbar {
+      padding: 8px 14px; border-bottom: 1px solid var(--border);
+      display: flex; flex-direction: column; gap: 6px;
+      background: #0e0e11;
+    }
+    .chat-messages {
+      flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .chat-msg { display: flex; flex-direction: column; max-width: 88%; }
+    .chat-msg.user { align-self: flex-end; align-items: flex-end; }
+    .chat-msg.assistant { align-self: flex-start; align-items: flex-start; }
+    .chat-bubble {
+      padding: 10px 13px; border-radius: 12px; font-family: var(--font-reader);
+      font-size: 0.88rem; line-height: 1.56;
+      white-space: pre-wrap; word-break: break-word;
+    }
+    .chat-bubble strong { color: #fafafa; font-weight: 600; }
+    .chat-bubble code {
+      font-family: var(--font-mono); font-size: 0.79rem;
+      background: #0e0e11; border: 1px solid var(--border);
+      padding: 1px 5px; border-radius: 5px; color: #e4e4e7;
+    }
+    .chat-bubble em { color: var(--muted); font-size: 0.8rem; }
+    .chat-msg.user .chat-bubble {
+      background: #27272a; border: 1px solid #3f3f46;
+      color: #fafafa; border-bottom-right-radius: 4px;
+    }
+    .chat-msg.assistant .chat-bubble {
+      background: #18181b; border: 1px solid var(--border);
+      color: var(--text); border-bottom-left-radius: 4px;
+    }
+    .chat-meta { font-size: 0.71rem; color: var(--muted); margin-top: 4px; display: flex; flex-wrap: wrap; gap: 5px; }
+    .chat-cite {
+      font-family: var(--font-mono);
+      font-size: 0.69rem; padding: 2px 7px; border-radius: 999px;
+      background: #27272a; border: 1px solid #3f3f46; color: #e4e4e7;
+    }
+    .chat-foot {
+      padding: 10px 12px; border-top: 1px solid var(--border);
+      display: flex; gap: 8px; align-items: flex-end; background: #0e0e11;
+    }
+    .chat-foot textarea {
+      min-height: 40px; max-height: 110px; padding: 9px 11px; margin: 0; font-size: 0.86rem;
+    }
+
+    @keyframes fadeSlideUp {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+  </style>
+</head>
+<body>
+  <div class="bg-ambient" aria-hidden="true">
+    <div class="bg-grid"></div>
+    <div class="bg-orb bg-orb-1"></div>
+    <div class="bg-orb bg-orb-2"></div>
+  </div>
+
+  <div class="container">
+    <header>
+      <div class="brand">
+        <div class="brand-title-row">
+          <div class="brand-mark">AI</div>
+          <h1>AI-DOC Translator</h1>
+        </div>
+        <p>Context-aware multilingual document translation, grammar refinement &amp; layout preservation</p>
+      </div>
+      <div class="header-actions">
+        <span class="pill" id="statusPill"><span class="dot warn"></span>Checking AI engine...</span>
+        <button type="button" class="pill" id="headerChatBtn" onclick="toggleChatDrawer()" style="cursor:pointer;">💬 Ask AI Chat</button>
+        <a href="/docs" class="pill" style="text-decoration:none;">API Docs</a>
+        <div class="auth-bar hidden" id="loggedInBar">
+          <span class="pill" id="userBadge">Signed in</span>
+          <button type="button" class="pill" onclick="logout()" style="cursor:pointer;">Sign Out</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Dedicated Monochrome Login View -->
+    <div class="card login-card" id="authCard">
+      <div class="login-head">
+        <div class="brand-mark">AI</div>
+        <h2 id="authTitle" style="margin:0 0 6px; font-size:1.25rem;">Sign in to AI-DOC Studio</h2>
+        <div class="muted" id="authSubtitle">Access multilingual document translation, AI summary &amp; chat</div>
+      </div>
+      <div id="loginForm">
+        <label for="usernameInput" style="margin-top:0;">Username</label>
+        <input type="text" id="usernameInput" placeholder="Username" value="admin" onkeydown="if(event.key==='Enter') login()" />
+        <label for="passwordInput">Password</label>
+        <input type="password" id="passwordInput" placeholder="Password" value="admin" onkeydown="if(event.key==='Enter') login()" />
+        <button type="button" class="btn-primary" onclick="login()">Sign In to Workspace</button>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px;">
+          <button type="button" class="btn-secondary" style="font-size:0.82rem; padding:9px;" onclick="registerUser()">Create Account</button>
+          <button type="button" class="btn-secondary" style="font-size:0.82rem; padding:9px;" onclick="fillDemoCreds()">Fill Demo (admin)</button>
+        </div>
+        <div class="auth-divider"><span>or</span></div>
+        <div id="googleAuthSection">
+          <div id="googleGsiWrap" class="google-gsi-wrap hidden"></div>
+          <button type="button" class="btn-google" id="googleSignInBtn" onclick="startGoogleSignIn()">
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#4285F4" d="M23.745 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-8.97z"/>
+              <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"/>
+              <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"/>
+              <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"/>
+            </svg>
+            <span id="googleBtnLabel">Continue with Google</span>
+          </button>
+          <div id="googleRedirectWrap" class="hidden" style="text-align:center; margin-top:8px;">
+            <button type="button" class="mini-chip" onclick="window.location.href='/api/v1/auth/google/login'">Use Google OAuth redirect instead</button>
+          </div>
+          <div id="googleSetupNote" class="auth-setup-note hidden"></div>
+        </div>
+      </div>
+      <div id="authError" class="error-msg hidden"></div>
+    </div>
+
+    <div id="studioWorkspace" class="hidden" style="animation: fadeSlideUp 0.3s var(--ease-spring);">
+      <!-- Staged Workflow Navigation Stepper -->
+      <nav class="studio-stepper" aria-label="Translation workflow steps">
+        <div class="stepper-pills">
+          <button type="button" class="step-tab active" id="stepBtnConfigure" onclick="switchStudioView('configure')">
+            <span class="step-num">1</span>
+            <span>Upload &amp; Configure</span>
+          </button>
+          <button type="button" class="step-tab" id="stepBtnProcessing" onclick="switchStudioView('processing')" disabled>
+            <span class="step-num">2</span>
+            <span id="execPulseDot" class="pulse-mini hidden"></span>
+            <span>AI Execution</span>
+          </button>
+          <button type="button" class="step-tab" id="stepBtnResult" onclick="switchStudioView('result')" disabled>
+            <span class="step-num">3</span>
+            <span>Results &amp; Download</span>
+          </button>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <span class="muted" id="stepperHint" style="font-size:0.78rem;">Step 1 of 3 &mdash; Select a PDF or DOCX to begin</span>
+          <button type="button" class="mini-chip hidden" id="newUploadQuickBtn" onclick="resetToNewUpload()">+ New Document</button>
+        </div>
+      </nav>
+
+      <!-- WINDOW 1: Upload & Configure -->
+      <section id="viewConfigure" class="stage-window">
+        <div class="setup-layout" id="setupLayout">
+          <!-- Left Column: Upload Dropzone + Pre-Analysis + History -->
+          <div style="display:flex; flex-direction:column; gap:18px;">
+            <div class="card">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:12px;">
+                <h2 style="margin:0;">1. Upload Document</h2>
+                <span class="chip" style="font-size:0.72rem;">PDF · DOCX · Up to 1,500p</span>
+              </div>
+
+              <div class="dropzone" id="dropzone" onclick="document.getElementById('fileInput').click()">
+                <input type="file" id="fileInput" accept=".pdf,.docx" onchange="onFileSelected(event)" />
+                <div style="margin-bottom:8px; color:#fafafa;">
+                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                    <polyline points="17 8 12 3 7 8"></polyline>
+                    <line x1="12" y1="3" x2="12" y2="15"></line>
+                  </svg>
+                </div>
+                <div id="fileLabel">Drop or click to choose a <strong>PDF</strong> or <strong>DOCX</strong> file</div>
+                <div class="muted" style="margin-top:5px; font-size:0.78rem;">Books, manga/comics, scanned OCR PDFs &amp; documents (max 250 MB)</div>
+              </div>
+
+              <div id="uploadScanBanner" class="upload-scan-bar hidden">
+                <div class="spinner-ring" aria-hidden="true"></div>
+                <div style="text-align:left; min-width:0;">
+                  <div id="uploadScanTitle" style="font-size:0.86rem; font-weight:600; color:#fafafa;">Uploading &amp; analyzing document...</div>
+                  <div class="muted" style="font-size:0.76rem;">Detecting language, pages, genre, and OCR requirements</div>
+                </div>
+              </div>
+
+              <div id="reusedDocBanner" class="quick-chips hidden" style="margin-top:12px; align-items:center;">
+                <span class="chip" id="reusedDocLabel" style="border-color: var(--accent-2);">Reusing saved document</span>
+                <button type="button" class="mini-chip" onclick="analyzeCurrentDocument()">Re-Analyze</button>
+                <button type="button" class="mini-chip" onclick="clearReusedDoc()">Change File</button>
+              </div>
+
+              <div id="preAnalysisBox" class="context-box hidden" style="margin-top:12px; margin-bottom:0; padding:12px 14px;"></div>
+            </div>
+
+            <!-- Workspace History (Left column on configure step; moves below upload once configured) -->
+            <div id="historyCardLeftTarget" class="hidden"></div>
+          </div>
+
+          <!-- Right Column: Initially holds Workspace History; reveals Configuration on file upload -->
+          <div id="configureRightSlot">
+            <div class="card" id="historyCard">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:12px;">
+                <h2 style="margin:0;">Workspace Activity</h2>
+                <span class="muted" style="font-size:0.76rem;">Reuse files or open past runs</span>
+              </div>
+              <div class="tabs">
+                <button type="button" class="tab-btn active" id="tabJobsBtn" onclick="switchWorkspaceTab('jobs')">Recent Jobs</button>
+                <button type="button" class="tab-btn" id="tabDocsBtn" onclick="switchWorkspaceTab('docs')">Saved Documents</button>
+              </div>
+              <div id="jobsFilterBar" class="quick-chips" style="margin-bottom:8px;">
+                <span class="mini-chip active" onclick="setJobFilter('', this)">All</span>
+                <span class="mini-chip" onclick="setJobFilter('completed', this)">Completed</span>
+                <span class="mini-chip" onclick="setJobFilter('failed', this)">Failed</span>
+              </div>
+              <div id="jobsList" class="muted">Sign in to view your translation jobs.</div>
+              <div id="docsList" class="muted hidden">Sign in to view your uploaded documents.</div>
+            </div>
+
+            <div class="card stage-window hidden" id="configPanel">
+              <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; margin-bottom:14px;">
+                <div>
+                  <h2 style="margin:0;">2. Configure Translation &amp; AI Options</h2>
+                  <div class="muted" style="font-size:0.79rem; margin-top:2px;">Verify target language, tone, layout mode &amp; launch AI execution</div>
+                </div>
+                <button type="button" class="mini-chip" onclick="clearReusedDoc()">Switch Document</button>
+              </div>
+
+              <div class="config-section-grid">
+                <!-- Languages & Layout Column -->
+                <div class="studio-pane">
+                  <label for="langSearchInput">Filter Languages (100+ Local &amp; Global)</label>
+                  <input type="search" id="langSearchInput" placeholder="Search (e.g. Hindi, Telugu, Japanese)..." oninput="filterLanguageOptions()" />
+
+                  <div class="lang-row">
+                    <div>
+                      <label for="sourceLang">Source Language</label>
+                      <select id="sourceLang">
+                        <option value="auto">Auto-detect</option>
+                      </select>
+                    </div>
+                    <button type="button" class="swap-btn" title="Swap languages" onclick="swapLanguages()">⇄</button>
+                    <div>
+                      <label for="targetLang">Target Language</label>
+                      <select id="targetLang"></select>
+                    </div>
+                  </div>
+
+                  <div class="quick-chips" id="quickTargetChips">
+                    <span class="mini-chip" onclick="setQuickTarget('eng_Latn')">English</span>
+                    <span class="mini-chip" onclick="setQuickTarget('hin_Deva')">Hindi</span>
+                    <span class="mini-chip" onclick="setQuickTarget('tel_Telu')">Telugu</span>
+                    <span class="mini-chip" onclick="setQuickTarget('tam_Taml')">Tamil</span>
+                    <span class="mini-chip" onclick="setQuickTarget('spa_Latn')">Spanish</span>
+                    <span class="mini-chip" onclick="setQuickTarget('fra_Latn')">French</span>
+                  </div>
+
+                  <label for="customTargetLang">Or Custom Target Language (any language/dialect)</label>
+                  <input type="text" id="customTargetLang" placeholder="Optional: e.g., Bhojpuri, Konkani, Latin" />
+
+                  <div class="row">
+                    <div>
+                      <label for="docType">Document Type</label>
+                      <select id="docType">
+                        <option value="auto">Auto-detect Genre</option>
+                        <option value="comic">Comic / Graphic Novel</option>
+                        <option value="novel">Novel / Story Book</option>
+                        <option value="documentary">Documentary / Script</option>
+                        <option value="educational">Educational / Textbook</option>
+                        <option value="marketing">Marketing / Ad</option>
+                        <option value="business">Business / Report</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label for="toneSelect">Tone &amp; Style</label>
+                      <select id="toneSelect">
+                        <option value="auto">Match Original</option>
+                        <option value="natural">Natural &amp; Fluent</option>
+                        <option value="conversational">Conversational</option>
+                        <option value="humorous">Humorous / Expressive</option>
+                        <option value="dramatic">Dramatic</option>
+                        <option value="formal">Formal</option>
+                        <option value="persuasive">Persuasive</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div class="row">
+                    <div>
+                      <label for="outputMode">Output Layout</label>
+                      <select id="outputMode">
+                        <option value="both">Preserve Layout + Notes</option>
+                        <option value="preserve_layout">Preserve Original Layout</option>
+                        <option value="clean">Clean Formatted Document</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label for="audienceInput">Target Audience</label>
+                      <input type="text" id="audienceInput" value="general" placeholder="e.g., general, young adults" />
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Custom Instructions & Launch Column -->
+                <div class="studio-pane" style="display:flex; flex-direction:column; justify-content:space-between;">
+                  <div>
+                    <label for="customInstructions">Custom AI Requirements / Instructions</label>
+                    <textarea id="customInstructions" style="min-height:68px;" placeholder="Optional: e.g., Keep character names in English, use natural conversational dialogue, simplify technical terms..."></textarea>
+
+                    <div class="context-box" style="margin-top:12px; margin-bottom:10px; padding:11px 12px; background:#141418; border-color:#2e2e34;">
+                      <div style="font-size:0.82rem; font-weight:600; margin-bottom:8px;">AI Agent Engine (Translate &amp; Summarize)</div>
+                      <div class="row">
+                        <div>
+                          <label for="agentGoalInput" style="margin-top:0;">Agent Goal (Optional)</label>
+                          <input type="text" id="agentGoalInput" placeholder="e.g., 5 bullets in Hindi..." />
+                        </div>
+                        <div>
+                          <label for="summaryStyleSelect" style="margin-top:0;">Summary Format</label>
+                          <select id="summaryStyleSelect">
+                            <option value="executive">Executive Brief</option>
+                            <option value="bullets">Bullet Takeaways</option>
+                            <option value="study_notes">Study Notes</option>
+                            <option value="action_items">Action Items</option>
+                            <option value="eli5">Plain-Language (ELI5)</option>
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="row" style="gap:8px;">
+                      <label class="checkbox-row" style="margin-top:4px;">
+                        <input type="checkbox" id="includeExplanations" />
+                        <span style="font-size:0.82rem;">Reading notes</span>
+                      </label>
+                      <label class="checkbox-row" style="margin-top:4px;">
+                        <input type="checkbox" id="summarizeToggle" checked />
+                        <span style="font-size:0.82rem;">Structured AI summary</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div>
+                    <button class="btn-primary" id="translateBtn" style="margin-top:14px;" onclick="startTranslation()">
+                      Analyze Context &amp; Translate Document
+                    </button>
+                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px;">
+                      <button type="button" class="btn-secondary" style="font-size:0.82rem; padding:9px 10px;" id="agentSummarizeBtn" onclick="runAiAgent('summarize_only')">Instant AI Summary</button>
+                      <button type="button" class="btn-secondary" style="font-size:0.82rem; padding:9px 10px;" id="agentSmartBtn" onclick="runAiAgent('auto')">Run Smart AI Agent</button>
+                    </div>
+                    <div id="uploadError" class="error-msg hidden"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- WINDOW 2: Dedicated Live Execution & Animation Stage -->
+      <section id="viewProcessing" class="card stage-window exec-window hidden">
+        <div class="exec-visual" id="execVisual">
+          <div class="exec-ring"></div>
+          <div class="exec-ring-inner"></div>
+          <div class="exec-doc-icon">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+              <polyline points="14 2 14 8 20 8"></polyline>
+              <line x1="16" y1="13" x2="8" y2="13"></line>
+              <line x1="16" y1="17" x2="8" y2="17"></line>
+            </svg>
+          </div>
+        </div>
+
+        <h2 id="execHeadline" style="font-size:1.35rem; margin:0 0 6px;">Executing AI Translation Pipeline...</h2>
+        <div class="muted" id="execSubline">Analyzing document structure, context, grammar &amp; building outputs cleanly</div>
+
+        <div class="exec-meta-row">
+          <span class="chip" id="execFileBadge">Document</span>
+          <span class="chip" id="execLangBadge">Auto &rarr; Target</span>
+          <span class="chip" id="execElapsedChip">Elapsed: 0s</span>
+        </div>
+
+        <div id="progressArea" style="text-align:left; margin-top:10px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.88rem; gap:10px;">
+            <span id="stepText" style="font-weight:600; color:#fafafa;">Queued...</span>
+            <span id="pctText" style="font-weight:600;">0%</span>
+          </div>
+          <div class="progress-wrap"><div class="progress-bar animating" id="progressBar"></div></div>
+          <div class="exec-stages-grid">
+            <div class="exec-stage-card stage-pill" id="stExtract">
+              <div class="exec-stage-title">1. Extract / OCR</div>
+              <div class="exec-stage-sub">PDF text, layout &amp; Vision OCR</div>
+            </div>
+            <div class="exec-stage-card stage-pill" id="stAnalyze">
+              <div class="exec-stage-title">2. Context</div>
+              <div class="exec-stage-sub">Genre, tone &amp; glossary</div>
+            </div>
+            <div class="exec-stage-card stage-pill" id="stTranslate">
+              <div class="exec-stage-title">3. Translate</div>
+              <div class="exec-stage-sub">Grammar &amp; dialogue flow</div>
+            </div>
+            <div class="exec-stage-card stage-pill" id="stBuild">
+              <div class="exec-stage-title">4. Build Files</div>
+              <div class="exec-stage-sub">PDF, DOCX &amp; TXT export</div>
+            </div>
+          </div>
+        </div>
+
+        <div id="executionErrorBox" class="error-msg hidden" style="text-align:left; margin-top:16px;">
+          <div id="executionErrorText"></div>
+          <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">
+            <button type="button" class="btn-secondary" style="padding:7px 12px; font-size:0.82rem;" onclick="retryActiveJob()">Retry from Checkpoint</button>
+            <button type="button" class="btn-secondary" style="padding:7px 12px; font-size:0.82rem;" onclick="switchStudioView('configure')">Back to Setup</button>
+          </div>
+        </div>
+
+        <div style="margin-top:22px; display:flex; justify-content:center; gap:10px; flex-wrap:wrap;">
+          <button type="button" class="btn-secondary" onclick="switchStudioView('configure')">← Back to Workspace (Run in Background)</button>
+        </div>
+      </section>
+
+      <!-- WINDOW 3: Dedicated Results & Download Window -->
+      <section id="viewResult" class="card stage-window hidden">
+        <div class="result-hero">
+          <div>
+            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+              <h2 style="margin:0; font-size:1.28rem;">Translation Ready &amp; Download Window</h2>
+              <span class="chip" id="resultStatusChip" style="border-color:rgba(34,197,94,0.45); color:#bbf7d0; background:rgba(34,197,94,0.12);">Completed</span>
+            </div>
+            <div class="muted" id="resultSubhead" style="margin-top:4px;">Your translated documents and context breakdown are ready.</div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="btn-secondary" style="font-size:0.82rem; padding:8px 12px;" onclick="switchStudioView('configure')">← Edit Settings</button>
+            <button type="button" class="btn-secondary" style="font-size:0.82rem; padding:8px 12px;" onclick="resetToNewUpload()">+ Translate Another</button>
+          </div>
+        </div>
+
+        <div id="emptyState" class="muted" style="padding: 44px 0; text-align:center;">
+          Upload a PDF or DOCX document and click <strong>Analyze Context &amp; Translate Document</strong> to begin.
+          <div style="margin-top:12px;">
+            <button type="button" class="btn-secondary" onclick="switchStudioView('configure')">Go to Upload &amp; Configure</button>
+          </div>
+        </div>
+
+        <div id="resultArea" class="hidden">
+          <div class="downloads-bar" id="downloadsBar">
+            <button type="button" class="btn-download-primary" onclick="downloadOutput('pdf')">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+              <span>Download Translated PDF</span>
+            </button>
+            <button type="button" class="btn-secondary" onclick="previewOutput('pdf')">Open PDF in New Tab ↗</button>
+            <button type="button" class="btn-secondary" onclick="downloadOutput('docx')">Download DOCX</button>
+            <button type="button" class="btn-secondary" onclick="downloadOutput('txt')">Download TXT</button>
+            <button type="button" class="btn-secondary" onclick="copyTranslatedText()">Copy Text</button>
+          </div>
+
+          <div class="result-insights-grid" id="insightsGrid">
+            <div class="context-box" id="contextBox" style="margin-bottom:0;"></div>
+            <div id="summaryBox" class="context-box hidden" style="margin-bottom:0; background:#16161a; border-color:#3f3f46; font-family:var(--font-reader);"></div>
+          </div>
+
+          <div class="toolbar" style="margin-bottom:12px;">
+            <div style="flex:1; min-width:220px;">
+              <input type="search" id="segmentFilterInput" placeholder="Filter translated segments..." oninput="renderCurrentJob()" />
+            </div>
+            <label class="checkbox-row" style="margin:0;">
+              <input type="checkbox" id="compareToggle" onchange="renderCurrentJob()" />
+              <span>Side-by-side comparison</span>
+            </label>
+          </div>
+          <div id="segmentsContainer"></div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toastStack"></div>
+
+  <!-- Separate Floating AI Document Chat Assistant Icon & Drawer -->
+  <button
+    type="button"
+    class="chat-fab"
+    id="aiChatFab"
+    onclick="toggleChatDrawer()"
+    title="Ask AI Assistant about your PDF or DOCX"
+    aria-label="Open AI Document Chat Assistant"
+  >
+    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+      <path d="M9.5 9h.01"></path>
+      <path d="M14.5 9h.01"></path>
+      <path d="M9 12.5c1 .8 2 .8 3 .8s2 0 3-.8"></path>
+    </svg>
+  </button>
+
+  <aside class="chat-drawer hidden" id="aiChatDrawer" aria-label="AI Document Chat Assistant">
+    <div class="chat-head">
+      <div style="min-width:0;">
+        <div style="font-weight:700; font-size:0.94rem;">AI Document Assistant</div>
+        <div class="muted" id="chatDocBadge" style="font-size:0.74rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Ready to answer doubts about your PDF / DOCX</div>
+      </div>
+      <div style="display:flex; gap:6px; flex-shrink:0;">
+        <button type="button" class="mini-chip" onclick="clearChatHistory()" title="Clear conversation">Clear</button>
+        <button type="button" class="mini-chip" onclick="toggleChatDrawer(false)" title="Close chat">✕</button>
+      </div>
+    </div>
+
+    <div class="chat-subbar">
+      <div style="display:flex; gap:8px; align-items:center;">
+        <span class="muted" style="font-size:0.74rem; white-space:nowrap;">Document:</span>
+        <select id="chatDocSelect" style="padding:5px 8px; font-size:0.78rem; margin:0;" onchange="refreshChatDocBadge()">
+          <option value="auto">Active / Latest Document</option>
+        </select>
+      </div>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <span class="muted" style="font-size:0.74rem; white-space:nowrap;">Reply language:</span>
+        <select id="chatLangSelect" style="padding:5px 8px; font-size:0.78rem; margin:0;">
+          <option value="auto">Auto (Match Question)</option>
+          <option value="ui_target">Match Selected Target Language</option>
+          <option value="eng_Latn">English</option>
+          <option value="hin_Deva">Hindi</option>
+          <option value="tam_Taml">Tamil</option>
+          <option value="tel_Telu">Telugu</option>
+          <option value="spa_Latn">Spanish</option>
+          <option value="fra_Latn">French</option>
+        </select>
+      </div>
+      <div class="quick-chips" style="margin-top:0;">
+        <span class="mini-chip" onclick="askQuickPrompt('Summarize this document clearly with key takeaways.')">Summarize</span>
+        <span class="mini-chip" onclick="askQuickPrompt('List all important skills, names, dates, and numbers.')">Names &amp; Facts</span>
+        <span class="mini-chip" onclick="askQuickPrompt('Explain any difficult or technical terms in this document.')">Explain Terms</span>
+      </div>
+    </div>
+
+    <div class="chat-messages" id="chatMessages">
+      <div class="chat-msg assistant">
+        <div class="chat-bubble">Hi! Ask me any question or doubt about your uploaded PDF or DOCX (clauses, skills, names, meaning of translated lines, or summaries).</div>
+      </div>
+    </div>
+
+    <div class="chat-foot">
+      <textarea id="chatInput" placeholder="Ask a question about your PDF or DOCX... (Enter to send)" onkeydown="onChatKeyDown(event)"></textarea>
+      <button type="button" class="btn-primary" id="chatSendBtn" onclick="sendChatMessage()" style="width:auto; padding:10px 15px; margin:0; font-size:0.84rem;">Send</button>
+    </div>
+  </aside>
+
+  <script>
+    const API = '/api/v1';
+    let token = localStorage.getItem('aidoc_token') || '';
+    let selectedFile = null;
+    let reusedFileId = null;
+    let allLanguages = [];
+    let activeJobId = null;
+    let activeJobData = null;
+    let activeAgentSummaryText = '';
+    let savedDocsById = {};
+    let pollTimer = null;
+    let execTimerInterval = null;
+    let execStartedAt = 0;
+    let currentStudioView = 'configure';
+    let jobStatusFilter = '';
+    let workspaceTab = 'jobs';
+    let authConfig = {
+      google_enabled: false,
+      google_client_id: null,
+      google_redirect_enabled: false,
+      demo_admin_enabled: true,
+    };
+    let gsiScriptLoaded = false;
+
+    function haptic(ms = 8) {
+      try { if (navigator.vibrate) navigator.vibrate(ms); } catch {}
+    }
+
+    function showToast(msg, kind = 'ok') {
+      const stack = document.getElementById('toastStack');
+      const el = document.createElement('div');
+      el.className = `toast ${kind}`;
+      el.textContent = msg;
+      stack.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transform = 'translateY(6px)';
+        el.style.transition = '0.2s ease';
+        setTimeout(() => el.remove(), 220);
+      }, 3200);
+    }
+
+    async function apiFetch(path, options = {}) {
+      const headers = { ...(options.headers || {}) };
+      if (token && !headers.Authorization) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+      const res = await fetch(`${API}${path}`, { ...options, headers });
+      const contentType = res.headers.get('content-type') || '';
+      let data = null;
+      if (contentType.includes('application/json')) {
+        try { data = await res.json(); } catch { data = null; }
+      } else {
+        const text = await res.text().catch(() => '');
+        data = text ? { detail: text } : null;
+      }
+
+      if (res.status === 401 && path !== '/auth/token' && path !== '/auth/google') {
+        logout();
+        showToast('Session expired. Please sign in again.', 'err');
+      }
+      if (res.status === 429) {
+        showToast((data && data.detail) || 'Too many requests. Please wait a moment.', 'err');
+      }
+      return { res, data };
+    }
+
+    function setupDropzone() {
+      const dz = document.getElementById('dropzone');
+      ['dragenter', 'dragover'].forEach(ev => {
+        dz.addEventListener(ev, e => {
+          e.preventDefault();
+          e.stopPropagation();
+          dz.classList.add('dragover');
+        });
+      });
+      ['dragleave', 'drop'].forEach(ev => {
+        dz.addEventListener(ev, e => {
+          e.preventDefault();
+          e.stopPropagation();
+          dz.classList.remove('dragover');
+        });
+      });
+      dz.addEventListener('drop', e => {
+        const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (!file) return;
+        applySelectedFile(file);
+      });
+    }
+
+    async function init() {
+      setupDropzone();
+      consumeGoogleHashCallback();
+      await Promise.all([loadSystemStatus(), loadLanguages(), loadAuthConfig()]);
+      if (token) {
+        await verifyAuth();
+      }
+    }
+
+    async function loadSystemStatus() {
+      try {
+        const { res, data } = await apiFetch('/system/status');
+        if (!res.ok || !data) return;
+        const pill = document.getElementById('statusPill');
+        if (data.llm_configured) {
+          pill.innerHTML = `<span class="dot"></span>AI Engine: ${escapeHtml(data.llm_provider)} (${escapeHtml(data.llm_model)})`;
+        } else if (data.local_nllb_available) {
+          pill.innerHTML = `<span class="dot"></span>Engine: Local NLLB-200 (Offline, Zero-Key)`;
+        } else if (data.free_translator_available) {
+          pill.innerHTML = `<span class="dot"></span>Engine: Built-in Multilingual Translator (Zero-Key Ready)`;
+        } else {
+          pill.innerHTML = `<span class="dot warn"></span>No translation engine available`;
+        }
+      } catch {}
+    }
+
+    async function loadLanguages() {
+      try {
+        const { res, data } = await apiFetch('/languages');
+        if (!res.ok || !data) return;
+        allLanguages = data.languages || [];
+        renderLanguageSelects();
+      } catch {}
+    }
+
+    function renderLanguageSelects(filterText = '') {
+      const srcSel = document.getElementById('sourceLang');
+      const tgtSel = document.getElementById('targetLang');
+      const prevSrc = srcSel.value || 'auto';
+      const prevTgt = tgtSel.value || 'eng_Latn';
+      const needle = filterText.trim().toLowerCase();
+
+      const filtered = needle
+        ? allLanguages.filter(l =>
+            l.name.toLowerCase().includes(needle) ||
+            l.code.toLowerCase().includes(needle) ||
+            (l.region || '').toLowerCase().includes(needle)
+          )
+        : allLanguages;
+
+      srcSel.innerHTML = '<option value="auto">Auto-detect</option>';
+      tgtSel.innerHTML = '';
+
+      filtered.forEach(lang => {
+        srcSel.add(new Option(`${lang.name} (${lang.code})`, lang.code));
+        tgtSel.add(new Option(`${lang.name} (${lang.code})`, lang.code));
+      });
+
+      if ([...srcSel.options].some(o => o.value === prevSrc)) srcSel.value = prevSrc;
+      if ([...tgtSel.options].some(o => o.value === prevTgt)) tgtSel.value = prevTgt;
+      else if (tgtSel.options.length > 0) tgtSel.selectedIndex = 0;
+    }
+
+    let langFilterTimer = null;
+    function filterLanguageOptions() {
+      if (langFilterTimer) clearTimeout(langFilterTimer);
+      langFilterTimer = setTimeout(() => {
+        renderLanguageSelects(document.getElementById('langSearchInput').value);
+      }, 110);
+    }
+
+    function swapLanguages() {
+      haptic(8);
+      const srcSel = document.getElementById('sourceLang');
+      const tgtSel = document.getElementById('targetLang');
+      if (srcSel.value === 'auto') {
+        showToast('Select a specific source language to swap.', 'err');
+        return;
+      }
+      const tmp = srcSel.value;
+      srcSel.value = tgtSel.value;
+      tgtSel.value = tmp;
+    }
+
+    function setQuickTarget(code) {
+      haptic(6);
+      document.getElementById('langSearchInput').value = '';
+      document.getElementById('customTargetLang').value = '';
+      renderLanguageSelects('');
+      document.getElementById('targetLang').value = code;
+    }
+
+    function getEffectiveTargetLang() {
+      const custom = (document.getElementById('customTargetLang').value || '').trim();
+      return custom || document.getElementById('targetLang').value;
+    }
+
+    function fillDemoCreds() {
+      haptic(6);
+      document.getElementById('usernameInput').value = 'admin';
+      document.getElementById('passwordInput').value = 'admin';
+      showToast('Demo credentials filled (admin / admin)', 'ok');
+    }
+
+    function consumeGoogleHashCallback() {
+      const hash = window.location.hash || '';
+      if (!hash.startsWith('#')) return;
+      const params = new URLSearchParams(hash.slice(1));
+      const googleToken = params.get('google_token');
+      const googleError = params.get('google_error');
+      if (googleToken) {
+        token = googleToken;
+        localStorage.setItem('aidoc_token', token);
+        history.replaceState(null, '', window.location.pathname + window.location.search);
+        showToast('Signed in with Google', 'ok');
+      } else if (googleError) {
+        const errEl = document.getElementById('authError');
+        errEl.textContent = googleError;
+        errEl.classList.remove('hidden');
+        history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
+    }
+
+    async function loadAuthConfig() {
+      try {
+        const { res, data } = await apiFetch('/auth/config');
+        if (!res.ok || !data) return;
+        authConfig = data;
+        const redirectWrap = document.getElementById('googleRedirectWrap');
+        if (authConfig.google_enabled && authConfig.google_client_id) {
+          initGoogleIdentityServices(authConfig.google_client_id);
+          if (authConfig.google_redirect_enabled && redirectWrap) {
+            redirectWrap.classList.remove('hidden');
+          }
+        } else if (redirectWrap) {
+          redirectWrap.classList.add('hidden');
+        }
+      } catch {}
+    }
+
+    function initGoogleIdentityServices(clientId) {
+      const renderGsiButton = () => {
+        if (!window.google || !window.google.accounts || !window.google.accounts.id) return;
+        try {
+          window.google.accounts.id.initialize({
+            client_id: clientId,
+            callback: handleGoogleCredentialResponse,
+            auto_select: false,
+            cancel_on_tap_outside: true,
+          });
+          const wrap = document.getElementById('googleGsiWrap');
+          const fallbackBtn = document.getElementById('googleSignInBtn');
+          if (!wrap) return;
+          wrap.innerHTML = '';
+          const containerWidth = wrap.parentElement ? wrap.parentElement.clientWidth : 360;
+          window.google.accounts.id.renderButton(wrap, {
+            theme: 'filled_black',
+            size: 'large',
+            width: Math.min(388, Math.max(260, containerWidth || 360)),
+            text: 'continue_with',
+            shape: 'rectangular',
+          });
+          wrap.classList.remove('hidden');
+          if (fallbackBtn) fallbackBtn.classList.add('hidden');
+        } catch {}
+      };
+
+      if (window.google && window.google.accounts && window.google.accounts.id) {
+        renderGsiButton();
+        return;
+      }
+      if (gsiScriptLoaded) return;
+      gsiScriptLoaded = true;
+      const script = document.createElement('script');
+      script.src = 'https://accounts.google.com/gsi/client';
+      script.async = true;
+      script.defer = true;
+      script.onload = renderGsiButton;
+      script.onerror = () => {
+        const fallbackBtn = document.getElementById('googleSignInBtn');
+        if (fallbackBtn) fallbackBtn.classList.remove('hidden');
+      };
+      document.head.appendChild(script);
+    }
+
+    async function handleGoogleCredentialResponse(response) {
+      const errEl = document.getElementById('authError');
+      errEl.classList.add('hidden');
+      const credential = response && response.credential;
+      if (!credential) {
+        errEl.textContent = 'Google Sign-In did not return a credential.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      try {
+        haptic(8);
+        const { res, data } = await apiFetch('/auth/google', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ credential }),
+        });
+        if (!res.ok || !data || !data.access_token) {
+          errEl.textContent = (data && data.detail) || 'Google authentication failed.';
+          errEl.classList.remove('hidden');
+          return;
+        }
+        token = data.access_token;
+        localStorage.setItem('aidoc_token', token);
+        showToast('Signed in with Google', 'ok');
+        await verifyAuth();
+      } catch {
+        errEl.textContent = 'Network error during Google Sign-In.';
+        errEl.classList.remove('hidden');
+      }
+    }
+
+    function startGoogleSignIn() {
+      haptic(8);
+      const errEl = document.getElementById('authError');
+      const setupEl = document.getElementById('googleSetupNote');
+      errEl.classList.add('hidden');
+
+      if (!authConfig.google_enabled) {
+        const origin = window.location.origin || 'http://localhost:8000';
+        setupEl.innerHTML =
+          `<strong>Google Sign-In Setup Required:</strong><br/>` +
+          `1. Create an OAuth 2.0 Web Client in Google Cloud Console with authorized origin <code>${escapeHtml(origin)}</code>` +
+          ` (and optional redirect URI <code>${escapeHtml(origin)}/api/v1/auth/google/callback</code>).<br/>` +
+          `2. Add <code>GOOGLE_CLIENT_ID=...</code> (and optionally <code>GOOGLE_CLIENT_SECRET=...</code>) to <code>.env</code> and restart the server.`;
+        setupEl.classList.toggle('hidden');
+        return;
+      }
+
+      if (authConfig.google_redirect_enabled) {
+        window.location.href = `${API}/auth/google/login`;
+        return;
+      }
+
+      if (window.google && window.google.accounts && window.google.accounts.id) {
+        window.google.accounts.id.prompt();
+        return;
+      }
+
+      errEl.textContent =
+        'Google Sign-In script could not load (check network or ad blocker), or set GOOGLE_CLIENT_SECRET in .env for OAuth redirect login.';
+      errEl.classList.remove('hidden');
+    }
+
+    async function verifyAuth() {
+      try {
+        const { res, data } = await apiFetch('/auth/me');
+        if (!res.ok || !data) throw new Error();
+        document.getElementById('authCard').classList.add('hidden');
+        document.getElementById('studioWorkspace').classList.remove('hidden');
+        document.getElementById('loggedInBar').classList.remove('hidden');
+        const badge = document.getElementById('userBadge');
+        const displayName = data.full_name || data.username;
+        const providerTag = data.auth_provider === 'google' ? ' (Google)' : '';
+        if (data.avatar_url) {
+          badge.innerHTML = `<img class="user-avatar" src="${escapeHtml(data.avatar_url)}" alt="" referrerpolicy="no-referrer" /><span>Signed in as ${escapeHtml(displayName)}${escapeHtml(providerTag)}</span>`;
+        } else {
+          badge.textContent = `Signed in as ${displayName}${providerTag}`;
+        }
+        loadJobs();
+        loadDocuments();
+      } catch {
+        logout();
+      }
+    }
+
+    async function login() {
+      haptic(8);
+      const errEl = document.getElementById('authError');
+      errEl.classList.add('hidden');
+      try {
+        const body = new URLSearchParams({
+          username: document.getElementById('usernameInput').value,
+          password: document.getElementById('passwordInput').value,
+        });
+        const { res, data } = await apiFetch('/auth/token', { method: 'POST', body });
+        if (!res.ok || !data) {
+          errEl.textContent = (data && data.detail) || 'Login failed';
+          errEl.classList.remove('hidden');
+          return;
+        }
+        token = data.access_token;
+        localStorage.setItem('aidoc_token', token);
+        showToast('Signed in successfully', 'ok');
+        await verifyAuth();
+      } catch {
+        errEl.textContent = 'Network error while signing in.';
+        errEl.classList.remove('hidden');
+      }
+    }
+
+    async function registerUser() {
+      haptic(8);
+      const errEl = document.getElementById('authError');
+      errEl.classList.add('hidden');
+      try {
+        const username = document.getElementById('usernameInput').value.trim();
+        const password = document.getElementById('passwordInput').value;
+        const { res, data } = await apiFetch('/auth/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, password }),
+        });
+        if (!res.ok) {
+          errEl.textContent = (data && data.detail) || 'Registration failed';
+          errEl.classList.remove('hidden');
+          return;
+        }
+        await login();
+      } catch {
+        errEl.textContent = 'Network error during registration.';
+        errEl.classList.remove('hidden');
+      }
+    }
+
+    function setConfigureExpanded(expanded) {
+      const setupLayout = document.getElementById('setupLayout');
+      const historyCard = document.getElementById('historyCard');
+      const leftTarget = document.getElementById('historyCardLeftTarget');
+      const rightSlot = document.getElementById('configureRightSlot');
+      const configPanel = document.getElementById('configPanel');
+      const quickNewBtn = document.getElementById('newUploadQuickBtn');
+      const hint = document.getElementById('stepperHint');
+
+      if (!setupLayout || !historyCard || !leftTarget || !rightSlot || !configPanel) return;
+
+      if (expanded) {
+        if (historyCard.parentElement !== leftTarget) {
+          leftTarget.appendChild(historyCard);
+        }
+        leftTarget.classList.remove('hidden');
+        setupLayout.classList.add('expanded');
+        configPanel.classList.remove('hidden');
+        if (quickNewBtn) quickNewBtn.classList.remove('hidden');
+        if (hint && currentStudioView === 'configure') {
+          hint.textContent = 'Step 1 of 3 — Configure language, tone & launch translation';
+        }
+      } else {
+        if (historyCard.parentElement !== rightSlot) {
+          rightSlot.insertBefore(historyCard, configPanel);
+        }
+        leftTarget.classList.add('hidden');
+        setupLayout.classList.remove('expanded');
+        configPanel.classList.add('hidden');
+        if (quickNewBtn) quickNewBtn.classList.add('hidden');
+        if (hint && currentStudioView === 'configure') {
+          hint.textContent = 'Step 1 of 3 — Select a PDF or DOCX to begin';
+        }
+      }
+    }
+
+    function switchStudioView(viewName) {
+      currentStudioView = viewName;
+      const views = {
+        configure: document.getElementById('viewConfigure'),
+        processing: document.getElementById('viewProcessing'),
+        result: document.getElementById('viewResult'),
+      };
+      const btns = {
+        configure: document.getElementById('stepBtnConfigure'),
+        processing: document.getElementById('stepBtnProcessing'),
+        result: document.getElementById('stepBtnResult'),
+      };
+
+      Object.entries(views).forEach(([k, el]) => {
+        if (!el) return;
+        if (k === viewName) {
+          el.classList.remove('hidden');
+          el.style.animation = 'none';
+          void el.offsetWidth;
+          el.style.animation = '';
+        } else {
+          el.classList.add('hidden');
+        }
+      });
+
+      Object.entries(btns).forEach(([k, btn]) => {
+        if (!btn) return;
+        btn.classList.toggle('active', k === viewName);
+      });
+
+      const hint = document.getElementById('stepperHint');
+      if (hint) {
+        if (viewName === 'configure') {
+          hint.textContent = (reusedFileId || selectedFile)
+            ? 'Step 1 of 3 — Configure language, tone & launch translation'
+            : 'Step 1 of 3 — Select a PDF or DOCX to begin';
+        } else if (viewName === 'processing') {
+          hint.textContent = 'Step 2 of 3 — Executing AI OCR, context analysis & translation';
+        } else {
+          hint.textContent = 'Step 3 of 3 — Preview, copy & download translated files';
+        }
+      }
+      try {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } catch {}
+    }
+
+    function startExecElapsedTimer() {
+      stopExecElapsedTimer();
+      execStartedAt = Date.now();
+      const chip = document.getElementById('execElapsedChip');
+      if (chip) chip.textContent = 'Elapsed: 0s';
+      execTimerInterval = setInterval(() => {
+        const secs = Math.max(0, Math.floor((Date.now() - execStartedAt) / 1000));
+        const mins = Math.floor(secs / 60);
+        const rem = secs % 60;
+        if (chip) chip.textContent = mins > 0 ? `Elapsed: ${mins}m ${rem}s` : `Elapsed: ${secs}s`;
+      }, 1000);
+    }
+
+    function stopExecElapsedTimer() {
+      if (execTimerInterval) {
+        clearInterval(execTimerInterval);
+        execTimerInterval = null;
+      }
+    }
+
+    function resetToNewUpload() {
+      haptic(6);
+      clearReusedDoc();
+      switchStudioView('configure');
+    }
+
+    function logout() {
+      if (pollTimer) clearInterval(pollTimer);
+      stopExecElapsedTimer();
+      token = '';
+      activeJobId = null;
+      activeJobData = null;
+      localStorage.removeItem('aidoc_token');
+      try {
+        if (window.google && window.google.accounts && window.google.accounts.id) {
+          window.google.accounts.id.disableAutoSelect();
+        }
+      } catch {}
+      setConfigureExpanded(false);
+      const procBtn = document.getElementById('stepBtnProcessing');
+      const resBtn = document.getElementById('stepBtnResult');
+      if (procBtn) { procBtn.disabled = true; procBtn.classList.remove('done'); }
+      if (resBtn) { resBtn.disabled = true; resBtn.classList.remove('done'); }
+      const pulse = document.getElementById('execPulseDot');
+      if (pulse) pulse.classList.add('hidden');
+      switchStudioView('configure');
+      document.getElementById('authCard').classList.remove('hidden');
+      document.getElementById('studioWorkspace').classList.add('hidden');
+      document.getElementById('loginForm').classList.remove('hidden');
+      document.getElementById('loggedInBar').classList.add('hidden');
+      document.getElementById('authTitle').textContent = 'Sign in to AI-DOC Studio';
+      document.getElementById('jobsList').textContent = 'Sign in to view your translation jobs.';
+      document.getElementById('docsList').textContent = 'Sign in to view your uploaded documents.';
+    }
+
+    async function applySelectedFile(file) {
+      haptic(6);
+      const ext = (file.name.split('.').pop() || '').toLowerCase();
+      if (!['pdf', 'docx'].includes(ext)) {
+        showToast('Only PDF and DOCX files are supported.', 'err');
+        return;
+      }
+      selectedFile = file;
+      reusedFileId = null;
+      document.getElementById('uploadError').classList.add('hidden');
+      document.getElementById('reusedDocBanner').classList.add('hidden');
+      document.getElementById('preAnalysisBox').classList.add('hidden');
+      document.getElementById('fileLabel').innerHTML =
+        `Selected: <strong>${escapeHtml(file.name)}</strong> (${(file.size / 1024).toFixed(1)} KB)`;
+
+      const scanBanner = document.getElementById('uploadScanBanner');
+      const scanTitle = document.getElementById('uploadScanTitle');
+      if (token) {
+        if (scanTitle) scanTitle.textContent = `Uploading "${file.name}"...`;
+        if (scanBanner) scanBanner.classList.remove('hidden');
+        try {
+          const fd = new FormData();
+          fd.append('file', file);
+          const { res: upRes, data: upData } = await apiFetch('/upload', { method: 'POST', body: fd });
+          if (upRes.ok && upData) {
+            reusedFileId = upData.job_id;
+            selectedFile = null;
+            document.getElementById('reusedDocBanner').classList.remove('hidden');
+            document.getElementById('reusedDocLabel').textContent = `Uploaded: ${file.name}`;
+            setConfigureExpanded(true);
+            loadDocuments();
+            if (scanTitle) scanTitle.textContent = 'Scanning language, genre & OCR structure...';
+            await analyzeCurrentDocument();
+          } else {
+            const msg = (upData && upData.detail) || 'Upload failed';
+            showToast(msg, 'err');
+          }
+        } catch {
+          showToast('Upload failed due to a network error.', 'err');
+        } finally {
+          if (scanBanner) scanBanner.classList.add('hidden');
+        }
+      } else {
+        setConfigureExpanded(true);
+      }
+    }
+
+    function onFileSelected(ev) {
+      const file = ev.target.files[0] || null;
+      if (file) applySelectedFile(file);
+    }
+
+    async function reuseSavedDoc(fileId) {
+      const doc = savedDocsById[fileId];
+      if (!doc) return;
+      haptic(8);
+      reusedFileId = fileId;
+      selectedFile = null;
+      document.getElementById('uploadError').classList.add('hidden');
+      document.getElementById('reusedDocBanner').classList.remove('hidden');
+      document.getElementById('reusedDocLabel').textContent = `Reusing: ${doc.filename}`;
+      document.getElementById('fileLabel').innerHTML =
+        `Using saved file: <strong>${escapeHtml(doc.filename)}</strong>`;
+      setConfigureExpanded(true);
+      switchStudioView('configure');
+      showToast(`Ready to translate "${doc.filename}"`, 'ok');
+
+      const scanBanner = document.getElementById('uploadScanBanner');
+      const scanTitle = document.getElementById('uploadScanTitle');
+      if (scanTitle) scanTitle.textContent = `Inspecting "${doc.filename}"...`;
+      if (scanBanner) scanBanner.classList.remove('hidden');
+      try {
+        await analyzeCurrentDocument();
+      } finally {
+        if (scanBanner) scanBanner.classList.add('hidden');
+      }
+    }
+
+    function clearReusedDoc() {
+      reusedFileId = null;
+      selectedFile = null;
+      const fi = document.getElementById('fileInput');
+      if (fi) fi.value = '';
+      const scanBanner = document.getElementById('uploadScanBanner');
+      if (scanBanner) scanBanner.classList.add('hidden');
+      document.getElementById('uploadError').classList.add('hidden');
+      document.getElementById('reusedDocBanner').classList.add('hidden');
+      document.getElementById('preAnalysisBox').classList.add('hidden');
+      document.getElementById('sourceLang').value = 'auto';
+      document.getElementById('fileLabel').innerHTML =
+        'Drop or click to choose a <strong>PDF</strong> or <strong>DOCX</strong> file';
+      setConfigureExpanded(false);
+    }
+
+    async function analyzeCurrentDocument() {
+      if (!token || !reusedFileId) return;
+      const box = document.getElementById('preAnalysisBox');
+      box.classList.remove('hidden');
+      box.innerHTML = '<div class="muted">AI is inspecting your document (language, script, fonts, genre)...</div>';
+      try {
+        const tgt = encodeURIComponent(getEffectiveTargetLang());
+        const custom = encodeURIComponent((document.getElementById('customInstructions').value || '').trim());
+        const { res, data } = await apiFetch(
+          `/documents/${reusedFileId}/analyze?target_lang=${tgt}${custom ? `&custom_instructions=${custom}` : ''}`,
+          { method: 'POST' }
+        );
+        if (!res.ok || !data) {
+          const errDetail = (data && data.detail) || 'Could not analyze document.';
+          box.innerHTML = `<div class="muted">${escapeHtml(errDetail)}</div>`;
+          return;
+        }
+
+        // Auto-select detected source language in dropdown so user immediately sees it
+        const srcSel = document.getElementById('sourceLang');
+        if (data.detected_language) {
+          if (![...srcSel.options].some(o => o.value === data.detected_language)) {
+            srcSel.add(new Option(`${data.detected_language_name} (${data.detected_language})`, data.detected_language));
+          }
+          srcSel.value = data.detected_language;
+          const autoOpt = srcSel.querySelector('option[value="auto"]');
+          if (autoOpt) autoOpt.textContent = `Auto-detect (Last: ${data.detected_language_name})`;
+        }
+
+        const docTypeSel = document.getElementById('docType');
+        if (docTypeSel.value === 'auto' && [...docTypeSel.options].some(o => o.value === data.recommended_genre)) {
+          docTypeSel.value = data.recommended_genre;
+        }
+
+        const entities = (data.characters_and_entities || []).slice(0, 5);
+        const warnHtml = (data.warnings && data.warnings.length && data.segment_count === 0)
+          ? `<div style="margin-top:6px; font-size:0.75rem; color:#fde68a;">Note: ${escapeHtml(data.warnings[0])}</div>`
+          : '';
+        box.innerHTML = `
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+            <span style="font-size:0.82rem; font-weight:600;">Detected Language: ${escapeHtml(data.detected_language_name)} (${escapeHtml(data.detected_language)})</span>
+            <span class="chip" style="font-size:0.7rem;">${escapeHtml(data.detection_method || 'ai')} · ${escapeHtml(data.detection_confidence || 'high')}</span>
+          </div>
+          <div class="muted" style="font-size:0.78rem; margin-top:4px;">${escapeHtml(data.subject_summary || data.detection_reason || '')}</div>
+          ${warnHtml}
+          <div class="chips" style="margin-top:6px;">
+            <span class="chip">${data.page_count}p · ${data.segment_count} blocks</span>
+            <span class="chip">Genre: ${escapeHtml(data.recommended_genre)}</span>
+            ${data.ocr_pages && data.ocr_pages.length ? `<span class="chip">OCR: ${data.ocr_pages.length}p</span>` : ''}
+            ${entities.map(e => `<span class="chip">${escapeHtml(e)}</span>`).join('')}
+          </div>
+        `;
+        showToast(`Source language detected: ${data.detected_language_name}`, 'ok');
+      } catch {
+        box.innerHTML = '<div class="muted">Language detection unavailable right now; Auto-detect will run during translation.</div>';
+      }
+    }
+
+    async function runAiAgent(requestedAction = 'auto') {
+      haptic(12);
+      const errEl = document.getElementById('uploadError');
+      errEl.classList.add('hidden');
+      if (!token) { errEl.textContent = 'Please sign in first.'; errEl.classList.remove('hidden'); return; }
+      if (!selectedFile && !reusedFileId) {
+        errEl.textContent = 'Please choose a PDF or DOCX file (or pick a saved document).';
+        errEl.classList.remove('hidden');
+        return;
+      }
+
+      const sumBtn = document.getElementById('agentSummarizeBtn');
+      const smartBtn = document.getElementById('agentSmartBtn');
+      const transBtn = document.getElementById('translateBtn');
+      sumBtn.disabled = true;
+      smartBtn.disabled = true;
+      transBtn.disabled = true;
+      const origSumText = sumBtn.textContent;
+      const origSmartText = smartBtn.textContent;
+      if (requestedAction === 'summarize_only') sumBtn.textContent = 'AI Summarizing...';
+      else smartBtn.textContent = 'Planning & Running...';
+
+      try {
+        let targetFileId = reusedFileId;
+        if (!targetFileId) {
+          const fd = new FormData();
+          fd.append('file', selectedFile);
+          const { res: upRes, data: upData } = await apiFetch('/upload', { method: 'POST', body: fd });
+          if (!upRes.ok || !upData) throw new Error((upData && upData.detail) || 'Upload failed');
+          targetFileId = upData.job_id;
+          reusedFileId = targetFileId;
+          selectedFile = null;
+          loadDocuments();
+        }
+
+        const payload = {
+          goal: (document.getElementById('agentGoalInput').value || '').trim() || null,
+          action: requestedAction,
+          source_lang: document.getElementById('sourceLang').value,
+          target_lang: getEffectiveTargetLang(),
+          summary_style: document.getElementById('summaryStyleSelect').value,
+          document_type: document.getElementById('docType').value,
+          tone: document.getElementById('toneSelect').value,
+          audience: document.getElementById('audienceInput').value || 'general',
+          output_mode: document.getElementById('outputMode').value,
+          include_explanations: document.getElementById('includeExplanations').checked,
+          custom_instructions: (document.getElementById('customInstructions').value || '').trim() || null,
+        };
+
+        const { res, data } = await apiFetch(`/agent/run?file_id=${targetFileId}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok || !data) throw new Error((data && data.detail) || 'AI Agent failed');
+
+        if (data.action === 'summarize_only' && data.summary) {
+          activeJobData = null;
+          document.getElementById('emptyState').classList.add('hidden');
+          document.getElementById('resultArea').classList.remove('hidden');
+          const dBar = document.getElementById('downloadsBar');
+          if (dBar) dBar.classList.add('hidden');
+          const rChip = document.getElementById('resultStatusChip');
+          if (rChip) rChip.textContent = 'AI Summary';
+          const rSub = document.getElementById('resultSubhead');
+          if (rSub) rSub.textContent = 'Structured AI summary and execution trace generated.';
+          document.getElementById('contextBox').innerHTML = `
+            <strong>AI Agent Execution Plan</strong>
+            <div class="muted" style="margin-top:4px;">${escapeHtml(data.message)}</div>
+            <div class="chips" style="margin-top:8px;">
+              ${(data.trace || []).map(t => `<span class="chip">${escapeHtml(t.step)}: ${escapeHtml(t.engine)} (${escapeHtml(t.status)})</span>`).join('')}
+            </div>
+          `;
+          renderStructuredSummaryBox(data.summary, null);
+          const sumBox = document.getElementById('summaryBox');
+          document.getElementById('contextBox').style.gridColumn = (sumBox && sumBox.classList.contains('hidden')) ? '1 / -1' : '';
+          document.getElementById('segmentsContainer').innerHTML =
+            '<div class="muted" style="padding:10px 0;">Summary-only mode completed. Click <strong>← Edit Settings</strong> and choose <strong>Analyze Context &amp; Translate Document</strong> if you also want downloadable translated PDF/DOCX files.</div>';
+          const resBtn = document.getElementById('stepBtnResult');
+          if (resBtn) { resBtn.disabled = false; resBtn.classList.add('done'); }
+          switchStudioView('result');
+          haptic(15);
+          showToast('AI Agent summary ready!', 'ok');
+        } else if (data.job_id) {
+          activeJobId = data.job_id;
+          const docName = (savedDocsById[targetFileId] && savedDocsById[targetFileId].filename) || 'Document';
+          prepareExecutionWindow(docName, payload.source_lang, payload.target_lang);
+          showToast(data.message || 'AI Agent started!', 'ok');
+          loadJobs();
+          pollJob(activeJobId);
+        }
+      } catch (e) {
+        errEl.textContent = e.message || 'AI Agent failed';
+        errEl.classList.remove('hidden');
+      } finally {
+        sumBtn.disabled = false;
+        smartBtn.disabled = false;
+        transBtn.disabled = false;
+        sumBtn.textContent = origSumText;
+        smartBtn.textContent = origSmartText;
+      }
+    }
+
+    function renderStructuredSummaryBox(agentSum, plainSummary) {
+      const sumBox = document.getElementById('summaryBox');
+      if (agentSum && typeof agentSum === 'object') {
+        activeAgentSummaryText = agentSum.formatted_text || agentSum.executive_summary || plainSummary || '';
+        const pts = (agentSum.key_points || []).map(p => `<li style="margin:4px 0;">${escapeHtml(p)}</li>`).join('');
+        const acts = (agentSum.action_items || []).map(a => `<li style="margin:4px 0;">${escapeHtml(a)}</li>`).join('');
+        const ents = (agentSum.entities || []).slice(0, 8).map(e => `<span class="chip">${escapeHtml(e)}</span>`).join('');
+        sumBox.classList.remove('hidden');
+        sumBox.innerHTML = `
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+            <strong>${escapeHtml(agentSum.headline || 'AI Summary')}</strong>
+            <div style="display:flex; gap:6px;">
+              <button type="button" class="mini-chip" onclick="copyAgentSummary()">Copy Summary</button>
+              <button type="button" class="mini-chip" onclick="downloadAgentSummaryTxt()">Download Summary .TXT</button>
+            </div>
+          </div>
+          <div style="margin-top:6px; line-height:1.55;">${escapeHtml(agentSum.executive_summary || '')}</div>
+          ${agentSum.answer ? `<div style="margin-top:8px; padding:8px 10px; border-radius:8px; background:#27272a; border:1px solid #3f3f46;"><strong>Agent Answer:</strong> ${escapeHtml(agentSum.answer)}</div>` : ''}
+          ${pts ? `<div style="margin-top:8px;"><strong>Key Takeaways:</strong><ul style="margin:4px 0 0 18px; padding:0;">${pts}</ul></div>` : ''}
+          ${acts ? `<div style="margin-top:8px;"><strong>Action Items:</strong><ul style="margin:4px 0 0 18px; padding:0;">${acts}</ul></div>` : ''}
+          ${ents ? `<div class="chips" style="margin-top:8px;">${ents}</div>` : ''}
+        `;
+      } else if (plainSummary) {
+        activeAgentSummaryText = plainSummary;
+        sumBox.classList.remove('hidden');
+        sumBox.innerHTML = `
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <strong>Executive Summary</strong>
+            <button type="button" class="mini-chip" onclick="copyAgentSummary()">Copy Summary</button>
+          </div>
+          <div style="margin-top:4px; white-space:pre-wrap;">${escapeHtml(plainSummary)}</div>
+        `;
+      } else {
+        activeAgentSummaryText = '';
+        sumBox.classList.add('hidden');
+      }
+    }
+
+    async function copyAgentSummary() {
+      if (!activeAgentSummaryText) return;
+      haptic(8);
+      await navigator.clipboard.writeText(activeAgentSummaryText);
+      showToast('Copied AI summary to clipboard', 'ok');
+    }
+
+    function downloadAgentSummaryTxt() {
+      if (!activeAgentSummaryText) return;
+      haptic(8);
+      const blob = new Blob([activeAgentSummaryText], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `ai-summary-${reusedFileId || activeJobId || 'document'}.txt`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function prepareExecutionWindow(filename, srcLang, tgtLang) {
+      const fBadge = document.getElementById('execFileBadge');
+      const lBadge = document.getElementById('execLangBadge');
+      const headline = document.getElementById('execHeadline');
+      const subline = document.getElementById('execSubline');
+      const errBox = document.getElementById('executionErrorBox');
+      const vis = document.getElementById('execVisual');
+      const bar = document.getElementById('progressBar');
+      const procBtn = document.getElementById('stepBtnProcessing');
+      const resBtn = document.getElementById('stepBtnResult');
+      const pulse = document.getElementById('execPulseDot');
+
+      if (fBadge) fBadge.textContent = filename || 'Document';
+      if (lBadge) lBadge.textContent = `${srcLang || 'auto'} → ${tgtLang || 'target'}`;
+      if (headline) headline.textContent = 'Executing AI Translation Pipeline...';
+      if (subline) subline.textContent = 'Analyzing document structure, context, grammar & building outputs cleanly';
+      if (errBox) errBox.classList.add('hidden');
+      if (vis) vis.classList.remove('paused');
+      if (bar) { bar.style.width = '4%'; bar.classList.add('animating'); }
+      document.getElementById('pctText').textContent = '0%';
+      document.getElementById('stepText').textContent = 'Starting...';
+      updateStagePills(0, 'pending');
+      if (procBtn) { procBtn.disabled = false; procBtn.classList.remove('done'); }
+      if (resBtn) { resBtn.disabled = true; resBtn.classList.remove('done'); }
+      if (pulse) pulse.classList.remove('hidden');
+      startExecElapsedTimer();
+      switchStudioView('processing');
+    }
+
+    async function startTranslation() {
+      haptic(12);
+      const errEl = document.getElementById('uploadError');
+      errEl.classList.add('hidden');
+      if (!token) { errEl.textContent = 'Please sign in first.'; errEl.classList.remove('hidden'); return; }
+      if (!selectedFile && !reusedFileId) {
+        errEl.textContent = 'Please choose a PDF or DOCX file (or pick a saved document).';
+        errEl.classList.remove('hidden');
+        return;
+      }
+
+      const btn = document.getElementById('translateBtn');
+      btn.disabled = true;
+      btn.textContent = 'Launching Execution...';
+      try {
+        let targetFileId = reusedFileId;
+        let docName = (selectedFile && selectedFile.name) || (savedDocsById[targetFileId] && savedDocsById[targetFileId].filename) || 'Document';
+        if (!targetFileId) {
+          const fd = new FormData();
+          fd.append('file', selectedFile);
+          const { res: upRes, data: upData } = await apiFetch('/upload', { method: 'POST', body: fd });
+          if (!upRes.ok || !upData) throw new Error((upData && upData.detail) || 'Upload failed');
+          targetFileId = upData.job_id;
+          reusedFileId = targetFileId;
+          selectedFile = null;
+        }
+
+        const payload = {
+          source_lang: document.getElementById('sourceLang').value,
+          target_lang: getEffectiveTargetLang(),
+          document_type: document.getElementById('docType').value,
+          tone: document.getElementById('toneSelect').value,
+          audience: document.getElementById('audienceInput').value || 'general',
+          output_mode: document.getElementById('outputMode').value,
+          include_explanations: document.getElementById('includeExplanations').checked,
+          summarize: document.getElementById('summarizeToggle').checked,
+          custom_instructions: (document.getElementById('customInstructions').value || '').trim() || null,
+        };
+
+        const { res: trRes, data: trData } = await apiFetch(`/translate?file_id=${targetFileId}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (!trRes.ok || !trData) throw new Error((trData && trData.detail) || 'Failed to start translation');
+
+        activeJobId = trData.job_id;
+        prepareExecutionWindow(docName, payload.source_lang, payload.target_lang);
+        showToast('Translation execution started!', 'ok');
+        loadDocuments();
+        pollJob(activeJobId);
+      } catch (e) {
+        errEl.textContent = e.message || 'Translation failed to start';
+        errEl.classList.remove('hidden');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Analyze Context & Translate Document';
+      }
+    }
+
+    function updateStagePills(progress, status) {
+      const stages = [
+        { id: 'stExtract', min: 5, doneAt: 15 },
+        { id: 'stAnalyze', min: 15, doneAt: 25 },
+        { id: 'stTranslate', min: 25, doneAt: 90 },
+        { id: 'stBuild', min: 90, doneAt: 100 },
+      ];
+      stages.forEach(s => {
+        const el = document.getElementById(s.id);
+        if (!el) return;
+        el.classList.remove('active', 'done');
+        if (status === 'completed' || progress >= s.doneAt) {
+          el.classList.add('done');
+        } else if (progress >= s.min) {
+          el.classList.add('active');
+        }
+      });
+    }
+
+    function pollJob(jobId, switchOnActive = false) {
+      if (pollTimer) clearInterval(pollTimer);
+      const errBox = document.getElementById('executionErrorBox');
+      if (errBox) errBox.classList.add('hidden');
+      const procBtn = document.getElementById('stepBtnProcessing');
+      if (procBtn) procBtn.disabled = false;
+
+      let consecutiveErrors = 0;
+      const check = async () => {
+        try {
+          const { res, data: job } = await apiFetch(`/jobs/${jobId}?include_result=false`);
+          if (!res.ok || !job) {
+            consecutiveErrors++;
+            if ([401, 403, 404].includes(res.status) || consecutiveErrors >= 5) {
+              clearInterval(pollTimer);
+              stopExecElapsedTimer();
+            }
+            return;
+          }
+          consecutiveErrors = 0;
+
+          if (switchOnActive && (job.status === 'pending' || job.status === 'processing')) {
+            switchOnActive = false;
+            prepareExecutionWindow('Active Translation Job', job.source_lang, job.target_lang);
+          }
+
+          const pct = job.progress || 0;
+          document.getElementById('progressBar').style.width = `${pct}%`;
+          document.getElementById('pctText').textContent = `${pct}%`;
+          document.getElementById('stepText').textContent = job.current_step || job.status;
+          updateStagePills(pct, job.status);
+
+          const fBadge = document.getElementById('execFileBadge');
+          const lBadge = document.getElementById('execLangBadge');
+          if (lBadge && job.source_lang && job.target_lang) {
+            lBadge.textContent = `${job.source_lang} → ${job.target_lang}`;
+          }
+          if (fBadge && job.result && job.result.filename) {
+            fBadge.textContent = job.result.filename;
+          }
+
+          if (job.status === 'completed') {
+            clearInterval(pollTimer);
+            stopExecElapsedTimer();
+            const pulse = document.getElementById('execPulseDot');
+            if (pulse) pulse.classList.add('hidden');
+            const bar = document.getElementById('progressBar');
+            if (bar) bar.classList.remove('animating');
+            if (procBtn) procBtn.classList.add('done');
+
+            const { res: fullRes, data: fullData } = await apiFetch(`/jobs/${jobId}?include_result=true`);
+            activeJobData = (fullRes.ok && fullData) ? fullData : job;
+            haptic(15);
+            renderCurrentJob();
+            const resBtn = document.getElementById('stepBtnResult');
+            if (resBtn) { resBtn.disabled = false; resBtn.classList.add('done'); }
+            switchStudioView('result');
+            loadJobs();
+          } else if (job.status === 'failed') {
+            clearInterval(pollTimer);
+            stopExecElapsedTimer();
+            const pulse = document.getElementById('execPulseDot');
+            if (pulse) pulse.classList.add('hidden');
+            const bar = document.getElementById('progressBar');
+            if (bar) bar.classList.remove('animating');
+            const vis = document.getElementById('execVisual');
+            if (vis) vis.classList.add('paused');
+            const headline = document.getElementById('execHeadline');
+            if (headline) headline.textContent = 'Translation Stopped';
+            const execErrText = document.getElementById('executionErrorText');
+            if (execErrText) execErrText.textContent = job.error || 'Translation failed';
+            if (errBox) errBox.classList.remove('hidden');
+            const errEl = document.getElementById('uploadError');
+            errEl.textContent = job.error || 'Translation failed';
+            errEl.classList.remove('hidden');
+            switchStudioView('processing');
+            loadJobs();
+          } else {
+            if (!execTimerInterval) startExecElapsedTimer();
+          }
+        } catch {
+          consecutiveErrors++;
+          if (consecutiveErrors >= 5) {
+            clearInterval(pollTimer);
+            stopExecElapsedTimer();
+          }
+        }
+      };
+      check();
+      pollTimer = setInterval(check, 1500);
+    }
+
+    function renderCurrentJob() {
+      const job = activeJobData;
+      if (!job || !job.result) return;
+      document.getElementById('emptyState').classList.add('hidden');
+      document.getElementById('resultArea').classList.remove('hidden');
+      const dBar = document.getElementById('downloadsBar');
+      if (dBar) dBar.classList.remove('hidden');
+      const rChip = document.getElementById('resultStatusChip');
+      if (rChip) rChip.textContent = 'Completed';
+      const rSub = document.getElementById('resultSubhead');
+      const srcName = job.result.source_lang_name || job.source_lang || '';
+      const tgtName = job.result.target_lang_name || job.target_lang || '';
+      if (rSub) {
+        rSub.textContent = `${srcName} → ${tgtName} · Ready to preview or download as PDF, DOCX, and TXT`;
+      }
+
+      const cp = job.context_profile || {};
+      const stats = job.usage_stats || {};
+      const glossaryEntries = Object.entries(cp.glossary || {}).slice(0, 10);
+      const ocrInfo = (stats.ocr_pages && stats.ocr_pages.length)
+        ? `OCR Pages: ${stats.ocr_pages.length}`
+        : `Method: ${stats.extraction_method || 'text'}`;
+
+      document.getElementById('contextBox').innerHTML = `
+        <strong>Detected Document Context</strong>
+        <div class="muted" style="margin-top:4px;">${escapeHtml(cp.subject_summary || 'Context profile generated')}</div>
+        <div class="chips">
+          <span class="chip">Genre: ${escapeHtml(cp.genre || 'general')}</span>
+          <span class="chip">Tone: ${escapeHtml(cp.tone_and_style || 'natural')}</span>
+          <span class="chip">Audience: ${escapeHtml(cp.target_audience || 'general')}</span>
+          <span class="chip">${escapeHtml(srcName)} &rarr; ${escapeHtml(tgtName)}</span>
+          <span class="chip">Engine: ${escapeHtml(stats.translation_engine || 'auto')}</span>
+          <span class="chip">${escapeHtml(ocrInfo)}</span>
+        </div>
+        ${glossaryEntries.length ? `<div class="chips" style="margin-top:8px;">${glossaryEntries.map(([k,v]) => `<span class="chip">${escapeHtml(k)} = ${escapeHtml(v)}</span>`).join('')}</div>` : ''}
+      `;
+
+      renderStructuredSummaryBox(job.result.agent_summary || null, job.result.summary || null);
+      const sumBox = document.getElementById('summaryBox');
+      document.getElementById('contextBox').style.gridColumn = (sumBox && sumBox.classList.contains('hidden')) ? '1 / -1' : '';
+
+      const compare = document.getElementById('compareToggle').checked;
+      const needle = (document.getElementById('segmentFilterInput').value || '').trim().toLowerCase();
+      const segs = (job.result.segments_preview || []).filter(seg =>
+        !needle ||
+        (seg.text || '').toLowerCase().includes(needle) ||
+        (seg.translated_text || '').toLowerCase().includes(needle)
+      );
+
+      document.getElementById('segmentsContainer').innerHTML = segs.length
+        ? segs.map(seg => `
+            <div class="segment-card">
+              ${compare ? `
+                <div class="segment-compare">
+                  <div class="segment-orig">${escapeHtml(seg.text || '')}</div>
+                  <div class="segment-trans">${escapeHtml(seg.translated_text || '')}</div>
+                </div>
+              ` : `
+                <div class="segment-trans">${escapeHtml(seg.translated_text || '')}</div>
+              `}
+              ${seg.explanation ? `<div class="segment-expl"><strong>Reading Note:</strong> ${escapeHtml(seg.explanation)}</div>` : ''}
+            </div>
+          `).join('')
+        : '<div class="muted" style="padding:16px 0;">No segments match your filter.</div>';
+    }
+
+    function switchWorkspaceTab(tab) {
+      haptic(6);
+      workspaceTab = tab;
+      document.getElementById('tabJobsBtn').classList.toggle('active', tab === 'jobs');
+      document.getElementById('tabDocsBtn').classList.toggle('active', tab === 'docs');
+      document.getElementById('jobsFilterBar').classList.toggle('hidden', tab !== 'jobs');
+      document.getElementById('jobsList').classList.toggle('hidden', tab !== 'jobs');
+      document.getElementById('docsList').classList.toggle('hidden', tab !== 'docs');
+      if (tab === 'docs') loadDocuments();
+      else loadJobs();
+    }
+
+    function setJobFilter(status, chipEl) {
+      haptic(6);
+      jobStatusFilter = status;
+      document.querySelectorAll('#jobsFilterBar .mini-chip').forEach(c => c.classList.remove('active'));
+      chipEl.classList.add('active');
+      loadJobs();
+    }
+
+    async function loadJobs() {
+      if (!token) return;
+      const qs = jobStatusFilter ? `?status=${encodeURIComponent(jobStatusFilter)}&limit=20` : '?limit=20';
+      const { res, data: jobs } = await apiFetch(`/jobs${qs}`);
+      if (!res.ok || !Array.isArray(jobs)) return;
+      const el = document.getElementById('jobsList');
+      if (!jobs.length) { el.textContent = 'No matching jobs yet.'; return; }
+      el.innerHTML = jobs.slice(0, 10).map(j => `
+        <div class="job-item ${j.job_id === activeJobId ? 'selected' : ''}" onclick="selectJob('${j.job_id}')">
+          <div style="min-width:0;">
+            <div style="font-size:0.86rem; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(j.filename)}</div>
+            <div class="muted">${escapeHtml(j.source_lang)} &rarr; ${escapeHtml(j.target_lang)} (${escapeHtml(j.status)})</div>
+          </div>
+          <div style="display:flex; gap:6px; align-items:center; flex-shrink:0;" onclick="event.stopPropagation()">
+            <span class="chip">${j.progress}%</span>
+            ${j.status === 'failed' ? `<button class="btn-secondary" style="padding:4px 8px; font-size:0.74rem;" onclick="retryJob('${j.job_id}')">Retry</button>` : ''}
+            <button class="btn-secondary" style="padding:4px 8px; font-size:0.74rem;" onclick="deleteJob('${j.job_id}')" title="Delete job">✕</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    async function loadDocuments() {
+      if (!token) return;
+      const { res, data: docs } = await apiFetch('/documents?limit=20');
+      if (!res.ok || !Array.isArray(docs)) return;
+      const el = document.getElementById('docsList');
+      savedDocsById = {};
+      docs.forEach(d => { savedDocsById[d.file_id] = d; });
+      syncChatDocumentOptions(docs);
+      if (!docs.length) { el.textContent = 'No uploaded documents yet.'; return; }
+      el.innerHTML = docs.slice(0, 10).map(d => `
+        <div class="job-item" onclick="reuseSavedDoc('${escapeHtml(d.file_id)}')">
+          <div style="min-width:0;">
+            <div style="font-size:0.86rem; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(d.filename)}</div>
+            <div class="muted">${(d.file_size_bytes / 1024).toFixed(1)} KB ${d.page_count ? `· ${d.page_count}p` : ''}</div>
+          </div>
+          <div style="display:flex; gap:6px; align-items:center; flex-shrink:0;" onclick="event.stopPropagation()">
+            <button class="btn-secondary" style="padding:4px 8px; font-size:0.74rem;" onclick="reuseSavedDoc('${escapeHtml(d.file_id)}')">Use</button>
+            <button class="btn-secondary" style="padding:4px 8px; font-size:0.74rem;" onclick="deleteDoc('${escapeHtml(d.file_id)}')" title="Delete document">✕</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    async function retryJob(jobId) {
+      haptic(10);
+      if (!token) return;
+      const { res, data } = await apiFetch(`/jobs/${jobId}/retry`, { method: 'POST' });
+      if (res.ok) {
+        activeJobId = jobId;
+        prepareExecutionWindow('Retrying Document', '', '');
+        showToast('Retrying job from checkpoint...', 'ok');
+        pollJob(jobId);
+      } else {
+        showToast((data && data.detail) || 'Retry failed', 'err');
+      }
+    }
+
+    function retryActiveJob() {
+      if (activeJobId) retryJob(activeJobId);
+    }
+
+    async function deleteJob(jobId) {
+      haptic(8);
+      if (!token) return;
+      const { res, data } = await apiFetch(`/jobs/${jobId}`, { method: 'DELETE' });
+      if (res.ok) {
+        if (activeJobId === jobId) {
+          activeJobId = null;
+          activeJobData = null;
+          stopExecElapsedTimer();
+          document.getElementById('resultArea').classList.add('hidden');
+          document.getElementById('emptyState').classList.remove('hidden');
+          const resBtn = document.getElementById('stepBtnResult');
+          if (resBtn) { resBtn.disabled = true; resBtn.classList.remove('done'); }
+          if (currentStudioView !== 'configure') switchStudioView('configure');
+        }
+        showToast('Job deleted', 'ok');
+        loadJobs();
+      } else {
+        showToast((data && data.detail) || 'Could not delete job', 'err');
+      }
+    }
+
+    async function deleteDoc(fileId) {
+      haptic(8);
+      if (!token) return;
+      const { res, data } = await apiFetch(`/documents/${fileId}`, { method: 'DELETE' });
+      if (res.ok) {
+        if (reusedFileId === fileId) clearReusedDoc();
+        showToast('Document deleted', 'ok');
+        loadDocuments();
+        loadJobs();
+      } else {
+        showToast((data && data.detail) || 'Could not delete document', 'err');
+      }
+    }
+
+    async function selectJob(jobId) {
+      haptic(6);
+      activeJobId = jobId;
+      loadJobs();
+      pollJob(jobId, true);
+    }
+
+    async function copyTranslatedText() {
+      haptic(8);
+      const txt = activeJobData && activeJobData.result && activeJobData.result.translated_text;
+      if (!txt) return;
+      try {
+        await navigator.clipboard.writeText(txt);
+        showToast('Translated text copied to clipboard!', 'ok');
+      } catch {
+        showToast('Clipboard permission denied', 'err');
+      }
+    }
+
+    async function previewOutput(fmt = 'pdf') {
+      haptic(8);
+      if (!activeJobId || !token) return;
+      try {
+        const res = await fetch(`${API}/jobs/${activeJobId}/download?format=${fmt}`, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (!res.ok) {
+          showToast('Preview failed or file missing', 'err');
+          return;
+        }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const win = window.open(url, '_blank', 'noopener');
+        if (!win) {
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `translated_${activeJobId}.${fmt}`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          showToast('Popup blocked — downloaded file instead.', 'ok');
+        }
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+      } catch {
+        showToast('Network error while opening preview', 'err');
+      }
+    }
+
+    async function downloadOutput(fmt) {
+      haptic(8);
+      if (!activeJobId || !token) return;
+      try {
+        const res = await fetch(`${API}/jobs/${activeJobId}/download?format=${fmt}`, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (!res.ok) {
+          showToast('Download failed or file missing', 'err');
+          return;
+        }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `translated_${activeJobId}.${fmt}`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        showToast(`Downloaded ${fmt.toUpperCase()}`, 'ok');
+      } catch {
+        showToast('Network error while downloading', 'err');
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str || '').replace(/[&<>"']/g, s => ({
+        '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
+      }[s]));
+    }
+
+    // --- AI Document Chat Assistant ---
+    let chatHistory = [];
+    let chatInFlight = false;
+
+    function toggleChatDrawer(forceState = null) {
+      haptic(8);
+      const drawer = document.getElementById('aiChatDrawer');
+      const shouldOpen = forceState !== null ? forceState : drawer.classList.contains('hidden');
+      drawer.classList.toggle('hidden', !shouldOpen);
+      if (shouldOpen) {
+        refreshChatDocBadge();
+        setTimeout(() => document.getElementById('chatInput').focus(), 40);
+      }
+    }
+
+    function syncChatDocumentOptions(docsList = null) {
+      const sel = document.getElementById('chatDocSelect');
+      if (!sel) return;
+      const prev = sel.value || 'auto';
+      const docs = docsList || Object.values(savedDocsById || {});
+      sel.innerHTML = '';
+      const activeName = (reusedFileId && savedDocsById[reusedFileId] && savedDocsById[reusedFileId].filename)
+        || (activeJobData && activeJobData.result && activeJobData.result.filename);
+      sel.add(new Option(activeName ? `Active: ${activeName}` : 'Active / Latest Document', 'auto'));
+      docs.forEach(d => {
+        if (!d || !d.file_id) return;
+        const label = d.page_count ? `${d.filename} (${d.page_count}p)` : d.filename;
+        sel.add(new Option(label, d.file_id));
+      });
+      if ([...sel.options].some(o => o.value === prev)) {
+        sel.value = prev;
+      } else {
+        sel.value = 'auto';
+      }
+      refreshChatDocBadge();
+    }
+
+    function refreshChatDocBadge() {
+      const badge = document.getElementById('chatDocBadge');
+      const sel = document.getElementById('chatDocSelect');
+      const chosenId = sel ? sel.value : 'auto';
+      if (chosenId && chosenId !== 'auto' && savedDocsById[chosenId]) {
+        badge.textContent = `Document: ${savedDocsById[chosenId].filename}`;
+        return;
+      }
+      const jobName = activeJobData && activeJobData.result && activeJobData.result.filename;
+      const docName = reusedFileId && savedDocsById[reusedFileId] && savedDocsById[reusedFileId].filename;
+      if (jobName) {
+        badge.textContent = `Document: ${jobName}`;
+      } else if (docName) {
+        badge.textContent = `Document: ${docName}`;
+      } else if (reusedFileId) {
+        badge.textContent = 'Using active uploaded document';
+      } else {
+        badge.textContent = 'Uses latest uploaded PDF/DOCX (or general help)';
+      }
+    }
+
+    function clearChatHistory() {
+      haptic(6);
+      chatHistory = [];
+      document.getElementById('chatMessages').innerHTML = `
+        <div class="chat-msg assistant">
+          <div class="chat-bubble">Conversation cleared. Ask any question about your uploaded PDF or DOCX.</div>
+        </div>
+      `;
+    }
+
+    function askQuickPrompt(promptText) {
+      document.getElementById('chatInput').value = promptText;
+      sendChatMessage();
+    }
+
+    function onChatKeyDown(ev) {
+      if (ev.key === 'Enter' && !ev.shiftKey) {
+        ev.preventDefault();
+        sendChatMessage();
+      }
+    }
+
+    function formatAssistantBubbleHtml(text) {
+      let safe = escapeHtml(text || '');
+      safe = safe.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+      safe = safe.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+      safe = safe.replace(/(^|\s)_([^_\n]+)_/g, '$1<em>$2</em>');
+      return safe;
+    }
+
+    function appendChatBubble(role, text, meta = null) {
+      const container = document.getElementById('chatMessages');
+      const wrap = document.createElement('div');
+      wrap.className = `chat-msg ${role}`;
+      const bubble = document.createElement('div');
+      bubble.className = 'chat-bubble';
+      if (role === 'assistant') {
+        bubble.innerHTML = formatAssistantBubbleHtml(text);
+      } else {
+        bubble.textContent = text;
+      }
+      wrap.appendChild(bubble);
+
+      if (meta && role === 'assistant') {
+        const metaRow = document.createElement('div');
+        metaRow.className = 'chat-meta';
+        if (meta.engine) {
+          const eng = document.createElement('span');
+          eng.textContent = meta.degraded ? `${meta.engine} (fail-safe)` : meta.engine;
+          metaRow.appendChild(eng);
+        }
+        if (Array.isArray(meta.citations)) {
+          const seenPages = new Set();
+          meta.citations.forEach(c => {
+            if (!seenPages.has(c.page_number)) {
+              seenPages.add(c.page_number);
+              const pill = document.createElement('span');
+              pill.className = 'chat-cite';
+              pill.title = c.snippet || '';
+              pill.textContent = `Page ${c.page_number}`;
+              metaRow.appendChild(pill);
+            }
+          });
+        }
+        wrap.appendChild(metaRow);
+      }
+
+      container.appendChild(wrap);
+      container.scrollTop = container.scrollHeight;
+      return wrap;
+    }
+
+    async function sendChatMessage() {
+      if (chatInFlight) return;
+      const inputEl = document.getElementById('chatInput');
+      const sendBtn = document.getElementById('chatSendBtn');
+      const question = (inputEl.value || '').trim();
+      if (!question) return;
+
+      if (!token) {
+        appendChatBubble('assistant', 'Please sign in first (top bar, e.g. admin / admin) so I can access your uploaded documents securely.');
+        return;
+      }
+
+      haptic(8);
+      appendChatBubble('user', question);
+      inputEl.value = '';
+      chatInFlight = true;
+      sendBtn.disabled = true;
+      sendBtn.textContent = '...';
+      const thinkingEl = appendChatBubble('assistant', 'Reading document & preparing clear answer...');
+
+      const controller = new AbortController();
+      const timeoutHandle = setTimeout(() => controller.abort(), 65000);
+
+      try {
+        // Upload pending selected file automatically if not yet uploaded
+        if (!reusedFileId && selectedFile) {
+          const fd = new FormData();
+          fd.append('file', selectedFile);
+          const { res: upRes, data: upData } = await apiFetch('/upload', { method: 'POST', body: fd });
+          if (upRes.ok && upData) {
+            reusedFileId = upData.job_id;
+            selectedFile = null;
+            loadDocuments();
+          }
+        }
+
+        const langChoice = document.getElementById('chatLangSelect').value;
+        const resolvedLang = langChoice === 'ui_target' ? getEffectiveTargetLang() : langChoice;
+        const docSel = document.getElementById('chatDocSelect');
+        const chosenDocId = docSel && docSel.value && docSel.value !== 'auto' ? docSel.value : null;
+        const targetFileId = chosenDocId || reusedFileId || null;
+        const targetJobId = (!chosenDocId || (activeJobData && activeJobData.document_id === chosenDocId))
+          ? (activeJobId || null)
+          : null;
+
+        const payload = {
+          question,
+          file_id: targetFileId,
+          job_id: targetJobId,
+          target_lang: resolvedLang,
+          history: chatHistory.slice(-6),
+        };
+
+        const { res, data } = await apiFetch('/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        });
+        thinkingEl.remove();
+
+        if (!res.ok || !data) {
+          const errMsg = (data && data.detail) || 'Unable to answer right now. Please try again.';
+          appendChatBubble('assistant', errMsg);
+          return;
+        }
+
+        appendChatBubble('assistant', data.answer, {
+          engine: data.engine,
+          degraded: data.degraded,
+          citations: data.citations || [],
+        });
+        chatHistory.push({ role: 'user', content: question });
+        chatHistory.push({ role: 'assistant', content: data.answer });
+        refreshChatDocBadge();
+      } catch (err) {
+        thinkingEl.remove();
+        const isAbort = err && err.name === 'AbortError';
+        appendChatBubble(
+          'assistant',
+          isAbort
+            ? 'The request took too long to complete. Please try again or run translation first for full-document indexing.'
+            : 'Connection error while contacting AI Assistant. Please retry.'
+        );
+      } finally {
+        clearTimeout(timeoutHandle);
+        chatInFlight = false;
+        sendBtn.disabled = false;
+        sendBtn.textContent = 'Send';
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>

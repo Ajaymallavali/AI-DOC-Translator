@@ -1,0 +1,5 @@
+# Optional offline HuggingFace NLLB-200 & BART models
+transformers>=4.35.0
+torch>=2.1.2
+sentencepiece>=0.1.99
+protobuf>=4.25.3

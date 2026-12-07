@@ -1,0 +1,41 @@
+# Production overlay with PostgreSQL 16 + Alembic migrations:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-aidoc}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aidoc_secure_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-aidoc}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-aidoc} -d ${POSTGRES_DB:-aidoc}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    environment:
+      - DATABASE_URL=postgresql+psycopg://${POSTGRES_USER:-aidoc}:${POSTGRES_PASSWORD:-aidoc_secure_pass}@postgres:5432/${POSTGRES_DB:-aidoc}
+      - DEBUG=False
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    environment:
+      - DATABASE_URL=postgresql+psycopg://${POSTGRES_USER:-aidoc}:${POSTGRES_PASSWORD:-aidoc_secure_pass}@postgres:5432/${POSTGRES_DB:-aidoc}
+      - DEBUG=False
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  pgdata:

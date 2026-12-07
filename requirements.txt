@@ -1,0 +1,43 @@
+# FastAPI and ASGI
+fastapi>=0.104.1,<0.120.0
+uvicorn[standard]>=0.24.0
+pydantic>=2.5.3
+pydantic-settings>=2.1.0
+python-multipart>=0.0.6
+
+# Document processing & Output generation
+PyMuPDF>=1.23.8
+python-docx>=1.1.0
+reportlab>=4.0.0
+pillow>=10.0.0
+pytesseract>=0.3.10
+lxml>=4.9.3
+
+# LLM Providers (Claude Sonnet & OpenAI-compatible)
+anthropic>=0.40.0
+httpx>=0.25.2
+
+# Language Detection & Zero-Key Multilingual Fallback
+langdetect>=1.0.9
+deep-translator>=1.11.4
+
+# Background tasks
+celery>=5.3.1
+redis>=5.0.1
+
+# Database
+SQLAlchemy>=2.0.23
+alembic>=1.13.1
+psycopg[binary]>=3.1.18
+
+# Security
+PyJWT>=2.8.0
+bcrypt>=4.0.1
+python-dotenv>=1.0.0
+
+# Testing
+pytest>=7.4.3
+pytest-asyncio>=0.23.0
+
+# Utilities
+python-dateutil>=2.8.2
