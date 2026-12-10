@@ -723,6 +723,8 @@ def test_gemini_vision_retry_json_mode_and_token_accounting(monkeypatch):
 
     monkeypatch.setattr("app.services.llm_client.httpx.Client", FakeHttpxClient)
     monkeypatch.setattr("app.services.llm_client.time.sleep", lambda *_args: None)
+    from app.services.llm_client import reset_provider_cooldowns
+    reset_provider_cooldowns()
 
     client = LLMClient()
     assert client.provider == "gemini"
@@ -952,12 +954,200 @@ def test_max_ocr_pages_cap_and_gemini_503_model_fallback(tmp_path, monkeypatch):
             return FakeResp(200, {"candidates": [{"content": {"parts": [{"text": "Fallback OK"}]}}]})
 
     monkeypatch.setattr("app.services.llm_client.httpx.Client", FakeClient)
+    from app.services.llm_client import reset_provider_cooldowns
+    reset_provider_cooldowns()
     client_llm = LLMClient()
     out = client_llm.complete_text("sys", "usr")
     assert out == "Fallback OK"
     assert len(urls_called) == 2
     assert "gemini-3.5-flash-lite" in urls_called[0]
-    assert "gemini-2.5-flash-lite" in urls_called[1]
+    assert "gemini-3.1-flash-lite" in urls_called[1]
+    reset_provider_cooldowns()
+
+
+def test_dual_engine_parallel_waves_429_rotation_and_qwen_failover(monkeypatch):
+    from types import SimpleNamespace
+    from app.core.config import settings
+    from app.services import llm_client as llm_mod
+    from app.services.translator import FreeTranslatorFallback
+
+    llm_mod.reset_provider_cooldowns()
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "test-key-dual")
+    monkeypatch.setattr(settings, "LLM_PROVIDER", "gemini")
+    monkeypatch.setattr(settings, "GEMINI_MODEL", "gemini-3.5-flash-lite")
+    monkeypatch.setattr(settings, "OLLAMA_ENABLED", True)
+    monkeypatch.setattr(settings, "LLM_BATCH_CHARS", 8500)
+    monkeypatch.setattr(settings, "LLM_CONCURRENCY", 4)
+
+    # 1. Verify Qwen target-language routing guard: Latin/CJK enabled, Indic kept on Gemini+GoogleTranslator
+    assert ContextualTranslationPipeline._is_qwen_strong_target("eng_Latn") is True
+    assert ContextualTranslationPipeline._is_qwen_strong_target("spa_Latn") is True
+    assert ContextualTranslationPipeline._is_qwen_strong_target("tel_Telu") is False
+    assert ContextualTranslationPipeline._is_qwen_strong_target("hin_Deva") is False
+
+    # 2. Verify Gemini 429 cooldown rotates immediately to next Flash Lite bucket
+    seen_models: list[str] = []
+
+    class _FakeResp:
+        def __init__(self, status_code, body, text=""):
+            self.status_code = status_code
+            self._body = body
+            self.text = text
+
+        def json(self):
+            return self._body
+
+    class _FakeHttp:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, json=None, headers=None):
+            seen_models.append(url)
+            if "gemini-3.5-flash-lite" in url:
+                return _FakeResp(429, {}, text="quota")
+            return _FakeResp(
+                200,
+                {
+                    "usageMetadata": {"promptTokenCount": 50, "candidatesTokenCount": 25},
+                    "candidates": [{"content": {"parts": [{"text": '{"ok": true}'}]}}],
+                },
+            )
+
+    monkeypatch.setattr("app.services.llm_client.httpx.Client", _FakeHttp)
+    monkeypatch.setattr(llm_mod, "resolve_ollama_base_url", lambda force_refresh=False: ("http://127.0.0.1:11434/v1", True))
+
+    real_client = llm_mod.LLMClient()
+    assert real_client.has_local_qwen is True
+    assert real_client.complete_json("sys", "usr") == {"ok": True}
+    assert any("gemini-3.5-flash-lite" in u for u in seen_models)
+    assert any("gemini-3.1-flash-lite" in u for u in seen_models)
+
+    # 3. Verify Dual-Engine cooperative wave splits batches between Gemini and Qwen for Spanish target
+    fake_dual_llm = MagicMock()
+    fake_dual_llm.is_configured = True
+    fake_dual_llm.provider = "gemini"
+    fake_dual_llm.model = "gemini-3.5-flash-lite"
+    fake_dual_llm.has_local_qwen = True
+    fake_dual_llm.gemini_ready = True
+    fake_dual_llm.usage.to_dict.return_value = {"provider": "gemini", "model": "gemini-3.5-flash-lite", "calls": 4}
+
+    engines_used: list[str] = []
+
+    def _dual_gemini(system_prompt, user_prompt, **kwargs):
+        if "characters_and_entities" in user_prompt:
+            return {"genre": "novel", "tone_and_style": "literary", "subject_summary": "Mystery novel.", "characters_and_entities": ["Poirot"], "glossary": {}}
+        engines_used.append("gemini")
+        segs = json.loads(user_prompt[user_prompt.find("segments:\n") + len("segments:\n") :])
+        return {"translations": [{"segment_id": s["segment_id"], "translated_text": f"ES_G:{s['segment_id']}", "explanation": None} for s in segs]}
+
+    def _dual_qwen(system_prompt, user_prompt, **kwargs):
+        engines_used.append("qwen")
+        segs = json.loads(user_prompt[user_prompt.find("segments:\n") + len("segments:\n") :])
+        return {"translations": [{"segment_id": s["segment_id"], "translated_text": f"ES_Q:{s['segment_id']}", "explanation": None} for s in segs]}
+
+    fake_dual_llm.complete_json.side_effect = _dual_gemini
+    fake_dual_llm.complete_json_via_qwen.side_effect = _dual_qwen
+
+    # Build 125 segments -> 4 batches (40, 40, 40, 5) in 1 parallel wave where batch 4 (5 segs) goes to Qwen
+    segs_125 = [
+        {"segment_id": f"s{i}", "page_number": (i // 5) + 1, "text": f"Novel line {i}: Hercule Poirot examined the clue carefully.", "bbox": None, "font_size": 11, "is_heading": False}
+        for i in range(125)
+    ]
+    pipeline = ContextualTranslationPipeline(llm_client=fake_dual_llm)
+    assert "qwen" in pipeline._active_engine_name()
+    res = pipeline.process_document(
+        extracted={"text": "\n".join(s["text"] for s in segs_125), "pages": 25, "segments": segs_125},
+        source_lang="eng_Latn",
+        target_lang="spa_Latn",
+    )
+    assert len(res["segments"]) == 125
+    assert "gemini" in engines_used
+    assert "qwen" in engines_used
+
+    # 4. Verify FreeTranslatorFallback sub-batches > 4000 chars through GoogleTranslator without MyMemory stall
+    fb = FreeTranslatorFallback()
+    big_texts = [f"Segment {i}: " + ("narrative sentence " * 12) for i in range(30)]  # > 6,500 chars total
+    gt_calls: list[int] = []
+
+    class _FakeGT:
+        def __init__(self, source=None, target=None):
+            pass
+
+        def translate(self, joined: str):
+            gt_calls.append(len(joined))
+            parts = joined.split("\n§§§\n")
+            return "\n§§§\n".join(f"TR[{i}]" for i, _ in enumerate(parts))
+
+    monkeypatch.setattr("deep_translator.GoogleTranslator", _FakeGT)
+    out_fb = fb.translate_batch(big_texts, "eng_Latn", "tel_Telu")
+    assert len(gt_calls) >= 2
+    assert all(c <= 4500 for c in gt_calls)
+    assert all(x.startswith("TR[") for x in out_fb)
+    llm_mod.reset_provider_cooldowns()
+
+
+def test_500_to_1000_page_scale_batching_and_blank_page_ocr_skip(tmp_path, monkeypatch):
+    from app.services import extractor
+
+    # 1. Verify image-free blank/divider pages (< 25 chars, 0 images, 0 drawings) skip wasted OCR calls
+    mixed_pdf = tmp_path / "blank_divider_book.pdf"
+    c = canvas.Canvas(str(mixed_pdf))
+    c.drawString(72, 740, "Chapter 1")  # < 25 chars, 0 images, 0 drawings
+    c.showPage()
+    c.drawString(72, 740, "This body page contains enough selectable text to skip OCR completely.")
+    c.showPage()
+    c.save()
+
+    ocr_seen: list[int] = []
+    monkeypatch.setattr(extractor, "_ocr_pdf_page", lambda page, pnum, **kw: (ocr_seen.append(pnum) or [], True, None))
+    ext_res = extractor.extract_document(str(mixed_pdf))
+    assert ocr_seen == []
+    assert ext_res["pages"] == 2
+
+    # 2. Verify 1,000-page scale (14,000 segments) packs cleanly into large batches (<= 110 calls, zero races)
+    fake_llm = MagicMock()
+    fake_llm.is_configured = True
+    fake_llm.provider = "gemini"
+    fake_llm.model = "gemini-3.5-flash-lite"
+    fake_llm.has_local_qwen = False
+    fake_llm.gemini_ready = True
+    fake_llm.usage.to_dict.return_value = {"provider": "gemini", "model": "gemini-3.5-flash-lite", "calls": 100}
+
+    batch_sizes: list[int] = []
+
+    def _scale_reply(system_prompt, user_prompt, **kwargs):
+        if "characters_and_entities" in user_prompt:
+            return {"genre": "novel", "tone_and_style": "natural", "subject_summary": "Long novel.", "characters_and_entities": [], "glossary": {}}
+        segs = json.loads(user_prompt[user_prompt.find("segments:\n") + len("segments:\n") :])
+        batch_sizes.append(len(segs))
+        return {"translations": [{"segment_id": s["segment_id"], "translated_text": f"TE:{s['segment_id']}"} for s in segs]}
+
+    fake_llm.complete_json.side_effect = _scale_reply
+    segs_14k = [
+        {"segment_id": f"s{i}", "page_number": (i // 14) + 1, "text": f"Sentence {i}: Narrative paragraph text.", "bbox": None, "font_size": 11, "is_heading": False}
+        for i in range(14000)
+    ]
+    checkpoints: list[int] = []
+    pipeline = ContextualTranslationPipeline(llm_client=fake_llm)
+    out = pipeline.process_document(
+        extracted={"text": "Narrative text.", "pages": 1000, "segments": segs_14k},
+        source_lang="eng_Latn",
+        target_lang="tel_Telu",
+        checkpoint_cb=lambda cp: checkpoints.append(len(cp.get("translated_by_id") or {})),
+    )
+    assert len(out["segments"]) == 14000
+    assert out["segments"][-1]["translated_text"] == "TE:s13999"
+    assert len(batch_sizes) <= 105  # Large-scale batch packing (~140 items / 20k chars per batch)
+    assert max(batch_sizes) == 140
+    assert len(checkpoints) >= 1 and checkpoints[-1] == 14000
+
+
 
 
 

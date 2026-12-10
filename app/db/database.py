@@ -109,6 +109,12 @@ def init_db() -> None:
                     conn.execute(
                         text("ALTER TABLE translation_jobs ADD COLUMN custom_instructions TEXT")
                     )
+            if "comic_options" not in cols:
+                col_type = "JSON" if not settings.DATABASE_URL.startswith("sqlite") else "TEXT"
+                with engine.begin() as conn:
+                    conn.execute(
+                        text(f"ALTER TABLE translation_jobs ADD COLUMN comic_options {col_type}")
+                    )
             job_indexes = {idx["name"] for idx in inspector.get_indexes("translation_jobs")}
             with engine.begin() as conn:
                 if "ix_translation_jobs_user_created" not in job_indexes:

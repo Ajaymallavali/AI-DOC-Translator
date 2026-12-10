@@ -591,12 +591,41 @@ Document content / notes:
             return detect_language(clean_q)
         return "eng_Latn"
 
-    @staticmethod
-    def _is_summary_request(question: str) -> bool:
+    _CHAT_GENERIC_WORDS = {
+        "a", "an", "the", "this", "that", "these", "those", "my", "our", "your", "of", "in",
+        "on", "at", "to", "for", "from", "with", "about", "into", "by", "and", "or", "is",
+        "are", "was", "were", "what", "which", "who", "how", "why", "when", "where",
+        "please", "can", "you", "could", "would", "tell", "me", "give", "show", "make",
+        "need", "requirement", "requirements", "question", "questions", "answer", "output",
+        "summarize", "summarise", "summary", "sumarize", "sumarise", "overview", "brief",
+        "tldr", "gist", "main", "idea", "key", "point", "points", "takeaway", "takeaways",
+        "highlight", "highlights", "simple", "easy", "terms", "plain", "clearly", "understandable",
+        "doc", "document", "pdf", "docx", "file", "book", "comic", "manga", "story", "previous",
+        "earlier", "last", "translated", "translation", "whole", "entire", "full", "all",
+        "explain", "notes", "bullets", "bullet", "list",
+    }
+
+    @classmethod
+    def _extract_topic_tokens(cls, question: str) -> list[str]:
+        tokens = [
+            w.lower()
+            for w in re.findall(r"[\w\u0900-\u0D7F]+", question or "")
+            if len(w) >= 3
+        ]
+        # Exclude language name after "in <lang>" / "to <lang>" when checking topic focus
+        q_stripped = re.sub(r"\b(?:in|into|to)\s+[A-Za-z][A-Za-z\-]{2,24}\b", " ", question or "", flags=re.IGNORECASE)
+        stripped_tokens = {
+            w.lower()
+            for w in re.findall(r"[\w\u0900-\u0D7F]+", q_stripped)
+            if len(w) >= 3
+        }
+        return [t for t in tokens if t in stripped_tokens and t not in cls._CHAT_GENERIC_WORDS]
+
+    @classmethod
+    def _is_whole_doc_summary_request(cls, question: str) -> bool:
         q_low = (question or "").lower().strip()
         if not q_low:
             return False
-        # Page-specific questions are better handled by page-targeted Q&A than whole-doc map-reduce
         if re.search(r"\b(?:page|pg\.?|p\.?)\s*\d+\b", q_low):
             return False
         summary_patterns = (
@@ -613,7 +642,10 @@ Document content / notes:
             r"\b(?:storyline|plot|synopsis|recap|brief)\b",
             r"सारांश|संक्षेप|సారాంశం|சுருக்கம்|resumen|résumé|zusammenfassung",
         )
-        return any(re.search(pat, q_low) for pat in summary_patterns)
+        if not any(re.search(pat, q_low) for pat in summary_patterns):
+            return False
+        # Only treat as generic whole-doc summary when the user is NOT asking about a specific topic/requirement
+        return len(cls._extract_topic_tokens(question)) == 0
 
     @staticmethod
     def _infer_chat_summary_style(question: str) -> str:
@@ -635,10 +667,17 @@ Document content / notes:
         context_profile: dict[str, Any] | None,
         analysis_summary: dict[str, Any] | None,
         warnings: list[str] | None,
+        translation_meta: dict[str, Any] | None = None,
     ) -> tuple[str, str]:
         meta_parts: list[str] = []
         if filename:
             meta_parts.append(f"Document: {filename} ({pages} page(s))")
+        tm = translation_meta or {}
+        if tm.get("status") == "completed":
+            src_lbl = tm.get("source_lang_name") or tm.get("source_lang") or ""
+            tgt_lbl = tm.get("target_lang_name") or tm.get("target_lang") or ""
+            if src_lbl or tgt_lbl:
+                meta_parts.append(f"Translation Status: Completed ({src_lbl} -> {tgt_lbl})")
         cp = context_profile or {}
         an = analysis_summary or {}
         genre = cp.get("genre") or an.get("recommended_genre")
@@ -706,6 +745,7 @@ Document content / notes:
         context_profile: dict[str, Any] | None = None,
         cached_summary: dict[str, Any] | None = None,
         analysis_summary: dict[str, Any] | None = None,
+        translation_meta: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """
         Crash-proof, grounded Document Q&A & summarization chat assistant.
@@ -774,10 +814,11 @@ Document content / notes:
             context_profile=context_profile,
             analysis_summary=analysis_summary,
             warnings=warnings,
+            translation_meta=translation_meta,
         )
 
         # Whole-document summarization / overview requests get full structured synthesis
-        if self._is_summary_request(clean_q):
+        if self._is_whole_doc_summary_request(clean_q):
             desired_style = self._infer_chat_summary_style(clean_q)
             summary_citations = [
                 {
@@ -852,8 +893,8 @@ Document content / notes:
             question=clean_q,
             segments=raw_segments,
             trans_by_id=trans_by_id,
-            max_items=12,
-            max_chars=8000,
+            max_items=18,
+            max_chars=11000,
         )
         citations = [
             {
@@ -871,10 +912,10 @@ Document content / notes:
             orig = ex.get("text", "")
             tr = ex.get("translated_text", "")
             if tr and tr != orig:
-                context_blocks.append(f"[{idx}] (Page {pnum}) Original: {orig}\nTranslated: {tr}")
+                context_blocks.append(f"[{idx}] (Page {pnum}) Translated: {tr}\nOriginal: {orig}")
             else:
-                context_blocks.append(f"[{idx}] (Page {pnum}) {orig}")
-        grounded_context = "\n\n".join(context_blocks) or doc_text[:5000]
+                context_blocks.append(f"[{idx}] (Page {pnum}) {tr or orig}")
+        grounded_context = "\n\n".join(context_blocks) or doc_text[:6000]
 
         history_lines: list[str] = []
         for turn in (history or [])[-6:]:
@@ -888,19 +929,22 @@ Document content / notes:
             try:
                 system_prompt = (
                     f"You are an expert, clear, and helpful AI Document Assistant for '{filename or 'the uploaded document'}'. "
-                    f"Answer accurately and clearly in {tgt_name}, grounded strictly in the provided document overview and excerpts. "
-                    "Use short readable paragraphs or concise bullet points, cite page numbers like (Page 1) when helpful, "
-                    "and if a detail is absent from the provided pages/excerpts, say so honestly instead of guessing."
+                    f"Answer the user's specific requirement accurately and clearly in fluent {tgt_name}, grounded in the provided document overview and translated/original excerpts. "
+                    "Structure your reply cleanly for easy understanding:\n"
+                    "1) Start with a direct summary/answer addressing what the user asked for.\n"
+                    "2) Follow with clear, concise bullet points for key details, facts, or steps.\n"
+                    "3) Cite page numbers like (Page 1) whenever referencing sections.\n"
+                    "4) If a requested detail is missing from the provided document pages, state that clearly instead of guessing."
                 )
                 user_prompt = (
                     f"Document context & relevant excerpts:\n\"\"\"\n{grounded_context}\n\"\"\"\n\n"
                     + (f"Recent conversation:\n{history_block}\n\n" if history_block else "")
-                    + f"User's question: {clean_q}"
+                    + f"User's requirement / question: {clean_q}"
                 )
                 reply = self.llm.complete_text(
                     system_prompt=system_prompt,
                     user_prompt=user_prompt,
-                    max_tokens=850,
+                    max_tokens=950,
                     temperature=0.2,
                 ).strip()
                 if reply:
@@ -924,6 +968,7 @@ Document content / notes:
             source_lang=src_lang,
             target_lang=resolved_tgt,
             tgt_name=tgt_name,
+            filename=filename,
         )
         if coverage_note:
             fallback_answer = f"{fallback_answer}\n\n_{coverage_note}_"
@@ -943,13 +988,14 @@ Document content / notes:
         source_lang: str,
         target_lang: str,
         tgt_name: str,
+        filename: str | None = None,
     ) -> tuple[str, str]:
         if not excerpts:
             return f"Could not locate matching sections in the document ({tgt_name}).", "extractive_qa"
 
         picked_lines: list[str] = []
         trace: list[AgentStep] = []
-        for ex in excerpts[:3]:
+        for ex in excerpts[:5]:
             preferred = (ex.get("translated_text") or "").strip() or (ex.get("text") or "").strip()
             if preferred:
                 picked_lines.append(f"(Page {ex.get('page_number', 1)}) {preferred[:260]}")
@@ -962,9 +1008,10 @@ Document content / notes:
         )
         used_translator = any(s.step == "translate_summary" and s.status == "completed" for s in trace)
         engine = "extractive_qa+translator" if used_translator else "extractive_qa"
+        doc_label = f"`{filename}`" if filename else "your document"
         answer = (
-            f"Based on the most relevant sections in your document ({tgt_name}):\n\n"
-            + "\n".join(f"• {line}" for line in translated_lines)
+            f"**Summary of Relevant Sections from {doc_label} ({tgt_name}):**\n\n"
+            + "\n".join(f"- {line}" for line in translated_lines)
         )
         return answer, engine
 
@@ -973,8 +1020,8 @@ Document content / notes:
         question: str,
         segments: list[dict[str, Any]],
         trans_by_id: dict[str, dict[str, Any]],
-        max_items: int = 12,
-        max_chars: int = 8000,
+        max_items: int = 18,
+        max_chars: int = 11000,
     ) -> list[dict[str, Any]]:
         if not segments:
             return []
@@ -985,19 +1032,23 @@ Document content / notes:
             if len(w) >= 2
         }
         q_low = question.lower().strip()
-        target_pages = {
+        target_pages: set[int] = {
             int(m.group(1))
             for m in re.finditer(r"\b(?:page|pg\.?|p\.?)\s*(\d+)\b", q_low)
         }
+        for rm in re.finditer(r"\b(?:pages?|pgs?\.?|p\.?)\s*(\d+)\s*(?:to|through|-|–)\s*(\d+)\b", q_low):
+            lo, hi = int(rm.group(1)), int(rm.group(2))
+            if 1 <= lo <= hi and (hi - lo) <= 60:
+                target_pages.update(range(lo, hi + 1))
 
         scored: list[tuple[float, int, dict[str, Any]]] = []
         for idx, seg in enumerate(segments):
             txt = str(seg.get("text") or "").strip()
-            if not txt:
-                continue
             sid = str(seg.get("segment_id") or "")
             pnum = int(seg.get("page_number") or 1)
-            tr_txt = str((trans_by_id.get(sid) or {}).get("translated_text") or "").strip()
+            tr_txt = str((trans_by_id.get(sid) or {}).get("translated_text") or seg.get("translated_text") or "").strip()
+            if not txt and not tr_txt:
+                continue
             hay = f"{txt} {tr_txt}".lower()
 
             score = 0.0
@@ -1009,11 +1060,11 @@ Document content / notes:
                 if tok in hay:
                     score += 2.0 if len(tok) >= 4 else 1.0
             # Slight tie-break preference for informative segments
-            score += min(0.8, len(txt) / 400.0)
+            score += min(0.8, len(tr_txt or txt) / 400.0)
             scored.append((score, idx, {
                 "segment_id": sid,
                 "page_number": pnum,
-                "text": txt,
+                "text": txt or tr_txt,
                 "translated_text": tr_txt,
             }))
 

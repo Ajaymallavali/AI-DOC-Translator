@@ -37,7 +37,13 @@ class AuthConfigResponse(BaseModel):
 
 class Token(BaseModel):
     access_token: str
+    refresh_token: Optional[str] = None
+    expires_in: Optional[int] = None
     token_type: str = "bearer"
+
+
+class RefreshTokenRequest(BaseModel):
+    refresh_token: Optional[str] = Field(default=None, min_length=10)
 
 
 class TokenData(BaseModel):
@@ -85,6 +91,53 @@ class TranslateRequest(BaseModel):
         max_length=2000,
         description="Custom AI instructions or requirements (e.g., keep names in English, simplify technical terms)",
     )
+    document_mode: str = Field(
+        default="auto",
+        description="Document mode: auto, standard, comic, illustrated, scanned",
+    )
+    reading_direction: str = Field(
+        default="auto",
+        description="Comic reading direction: auto, rtl, ltr",
+    )
+    ocr_mode: str = Field(
+        default="auto",
+        description="OCR quality mode: auto, high_accuracy",
+    )
+    translation_style: str = Field(
+        default="natural",
+        description="Comic/document translation style: natural, literal, localized",
+    )
+    preserve_names: bool = Field(
+        default=True,
+        description="Preserve original character names where appropriate",
+    )
+    sfx_mode: str = Field(
+        default="replace",
+        description="Sound effect handling: replace, preserve_annotate, meaning_only",
+    )
+    export_mode: str = Field(
+        default="reconstructed",
+        description="Comic PDF export mode: reconstructed, annotated, transcript, both",
+    )
+    use_cache: bool = Field(
+        default=True,
+        description="Use user-isolated multi-level cache and translation memory",
+    )
+
+
+class CorrectionFeedbackRequest(BaseModel):
+    segment_id: str = Field(..., min_length=1, max_length=120)
+    source_text: str = Field(..., min_length=1, max_length=5000)
+    original_translation: str = Field(..., max_length=5000)
+    corrected_translation: str = Field(..., min_length=1, max_length=5000)
+    source_lang: str = Field(default="auto")
+    target_lang: str = Field(default="eng_Latn")
+    status: str = Field(default="edited", description="approved | edited | rejected")
+    style: str = Field(default="natural")
+    consent_for_improvement: bool = Field(
+        default=False,
+        description="Explicit user opt-in consent for anonymized quality improvement logs",
+    )
 
 
 class DetectLanguageRequest(BaseModel):
@@ -111,6 +164,8 @@ class JobStatusResponse(BaseModel):
     context_profile: Optional[dict[str, Any]] = None
     output_files: Optional[dict[str, Optional[str]]] = None
     usage_stats: Optional[dict[str, Any]] = None
+    telemetry: Optional[dict[str, Any]] = None
+    failed_batches: Optional[List[dict[str, Any]]] = None
     result: Optional[dict[str, Any]] = None
     error: Optional[str] = None
     created_at: datetime
@@ -165,10 +220,22 @@ class SupportedLanguage(BaseModel):
     code: str
     name: str
     region: str = "Global"
+    iso_code: Optional[str] = None
+    native_name: Optional[str] = None
+    script: Optional[str] = None
+    ocr_available: bool = True
+    translation_available: bool = True
+    rendering_available: bool = True
+    supported_for_standard_doc: bool = True
+    supported_for_comic: bool = True
+    providers: Optional[dict[str, List[str]]] = None
+    warning: Optional[str] = None
 
 
 class LanguagesResponse(BaseModel):
     total: int
+    active_translation_engine: Optional[str] = None
+    active_ocr_engines: List[str] = []
     languages: List[SupportedLanguage]
 
 

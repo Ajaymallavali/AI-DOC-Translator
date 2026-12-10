@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import timedelta
+import json
 import re
 import secrets
 import time
@@ -21,7 +22,7 @@ from fastapi import (
     Request,
     UploadFile,
 )
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session, load_only
 
@@ -29,16 +30,19 @@ from app.core.config import settings
 from app.core.rate_limit import rate_limit_dependency
 from app.core.security import (
     create_access_token,
+    create_refresh_token,
     hash_password,
     verify_password,
+    verify_refresh_token,
     verify_token,
 )
-from app.db.database import get_db
+from app.db.database import SessionLocal, get_db
 from app.db.models import TranslationJob, UploadedDocument, User
 from app.models.schemas import (
     AgentRunRequest,
     AgentRunResponse,
     AuthConfigResponse,
+    CorrectionFeedbackRequest,
     DetectLanguageRequest,
     DocumentAnalysisResponse,
     DocumentChatRequest,
@@ -49,6 +53,7 @@ from app.models.schemas import (
     JobResponse,
     JobStatusResponse,
     LanguagesResponse,
+    RefreshTokenRequest,
     SupportedLanguage,
     Token,
     TranslateRequest,
@@ -58,6 +63,7 @@ from app.models.schemas import (
 from app.services.agent_engine import DocumentAIAgent
 from app.services.cleanup import cleanup_expired_artifacts
 from app.services.contextual_pipeline import ContextualTranslationPipeline
+from app.services.document_router import route_document
 from app.services.extractor import extract_document
 from app.services.google_auth import (
     GOOGLE_AUTH_URL,
@@ -71,6 +77,8 @@ from app.services.languages import (
     detect_language,
     get_language_catalog,
     get_language_name,
+    get_unified_language_registry,
+    validate_language_pair,
 )
 from app.services.translator import FreeTranslatorFallback, TranslationService
 
@@ -120,7 +128,7 @@ async def get_current_user(
     db: Session = Depends(get_db),
 ) -> User:
     payload = verify_token(token)
-    if payload is None or not payload.get("sub"):
+    if payload is None or not payload.get("sub") or payload.get("type") == "refresh":
         raise HTTPException(status_code=401, detail="Invalid or expired token")
 
     user = db.query(User).filter(User.username == payload["sub"]).first()
@@ -130,6 +138,7 @@ async def get_current_user(
 
 
 _auth_rate_limit = rate_limit_dependency("auth", lambda: settings.RATE_LIMIT_AUTH_PER_MIN)
+_refresh_rate_limit = rate_limit_dependency("auth_refresh", lambda: max(30, settings.RATE_LIMIT_AUTH_PER_MIN))
 _upload_rate_limit = rate_limit_dependency("upload", lambda: settings.RATE_LIMIT_UPLOAD_PER_MIN)
 _translate_rate_limit = rate_limit_dependency("translate", lambda: settings.RATE_LIMIT_TRANSLATE_PER_MIN)
 
@@ -148,10 +157,14 @@ def _user_to_response(user: User) -> UserResponse:
 
 
 def _issue_user_token(user: User, auth_method: str = "password") -> Token:
-    access_token = create_access_token(
-        data={"sub": user.username, "uid": user.id, "auth": auth_method}
+    claims = {"sub": user.username, "uid": user.id, "auth": auth_method}
+    access_token = create_access_token(data=claims)
+    refresh_token = create_refresh_token(data=claims)
+    return Token(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
     )
-    return Token(access_token=access_token)
 
 
 @router.post(
@@ -200,6 +213,40 @@ async def login(
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
     return _issue_user_token(user, auth_method="password")
+
+
+@router.post(
+    "/auth/refresh",
+    response_model=Token,
+    tags=["Authentication"],
+    dependencies=[Depends(_refresh_rate_limit)],
+)
+async def refresh_session(
+    request: Request,
+    payload: Optional[RefreshTokenRequest] = None,
+    db: Session = Depends(get_db),
+):
+    """Exchange a valid refresh token (or active Bearer token) for a fresh token pair."""
+    token_data = None
+    if payload and payload.refresh_token:
+        token_data = verify_refresh_token(payload.refresh_token)
+    else:
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header.lower().startswith("bearer "):
+            bearer = auth_header[7:].strip()
+            candidate = verify_token(bearer)
+            if candidate and candidate.get("type") != "refresh":
+                token_data = candidate
+
+    if token_data is None or not token_data.get("sub"):
+        raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
+
+    user = db.query(User).filter(User.username == token_data["sub"]).first()
+    if not user or not user.is_active:
+        raise HTTPException(status_code=401, detail="User account not found or inactive")
+
+    auth_method = str(token_data.get("auth") or "password")
+    return _issue_user_token(user, auth_method=auth_method)
 
 
 @router.get("/auth/config", response_model=AuthConfigResponse, tags=["Authentication"])
@@ -332,8 +379,11 @@ async def google_oauth_callback(
         )
         profile = await asyncio.to_thread(verify_google_id_token, id_token, client_id)
         user = resolve_or_create_google_user(db, profile)
-        jwt_token = _issue_user_token(user, auth_method="google").access_token
-        return RedirectResponse(url=f"/ui#google_token={quote(jwt_token)}", status_code=302)
+        issued = _issue_user_token(user, auth_method="google")
+        fragment = f"google_token={quote(issued.access_token)}"
+        if issued.refresh_token:
+            fragment += f"&google_refresh_token={quote(issued.refresh_token)}"
+        return RedirectResponse(url=f"/ui#{fragment}", status_code=302)
     except GoogleAuthError as exc:
         return RedirectResponse(
             url=f"/ui#google_error={quote(exc.message)}",
@@ -416,8 +466,9 @@ async def system_status():
 
 @router.get("/languages", response_model=LanguagesResponse, tags=["Translation"])
 async def list_languages(q: Optional[str] = Query(None, description="Filter languages by name or code")):
-    """List dynamically discovered multilingual translation languages."""
-    catalog = get_language_catalog()
+    """List dynamically discovered multilingual translation languages with real OCR/translation/rendering capabilities."""
+    registry = get_unified_language_registry()
+    catalog = registry.get("languages", [])
     if q:
         needle = q.strip().lower()
         catalog = [
@@ -426,9 +477,16 @@ async def list_languages(q: Optional[str] = Query(None, description="Filter lang
             if needle in item["name"].lower()
             or needle in item["code"].lower()
             or needle in item["region"].lower()
+            or needle in str(item.get("native_name") or "").lower()
+            or needle in str(item.get("iso_code") or "").lower()
         ]
     items = [SupportedLanguage(**item) for item in catalog]
-    return LanguagesResponse(total=len(items), languages=items)
+    return LanguagesResponse(
+        total=len(items),
+        active_translation_engine=registry.get("active_translation_engine"),
+        active_ocr_engines=registry.get("active_ocr_engines", []),
+        languages=items,
+    )
 
 
 @router.post("/detect-language", tags=["Translation"])
@@ -436,6 +494,16 @@ async def detect_text_language(payload: DetectLanguageRequest):
     """Detect the language of a text snippet."""
     code = detect_language(payload.text)
     return {"code": code, "name": get_language_name(code)}
+
+
+@router.get("/languages/validate", tags=["Translation"])
+async def validate_languages_endpoint(
+    source_lang: str = Query("auto"),
+    target_lang: str = Query(...),
+    document_type: str = Query("standard"),
+):
+    """Verify live provider OCR, translation, and font rendering support for a language pair."""
+    return validate_language_pair(source_lang, target_lang, document_type=document_type)
 
 
 # --- Document & Translation Endpoints ---
@@ -548,6 +616,15 @@ async def translate_document(
     if request.output_mode not in {"preserve_layout", "clean", "both"}:
         raise HTTPException(status_code=400, detail="output_mode must be 'preserve_layout', 'clean', or 'both'")
 
+    comic_opts = {
+        "document_mode": request.document_mode,
+        "reading_direction": request.reading_direction,
+        "ocr_mode": request.ocr_mode,
+        "translation_style": request.translation_style,
+        "preserve_names": request.preserve_names,
+        "sfx_mode": request.sfx_mode,
+        "export_mode": request.export_mode,
+    }
     job_id, dispatched_via = _create_and_dispatch_translation_job(
         db=db,
         background_tasks=background_tasks,
@@ -562,6 +639,7 @@ async def translate_document(
         include_explanations=request.include_explanations,
         summarize=request.summarize,
         custom_instructions=request.custom_instructions,
+        comic_options=comic_opts,
     )
 
     return JobResponse(
@@ -585,6 +663,7 @@ def _create_and_dispatch_translation_job(
     include_explanations: bool = False,
     summarize: bool = False,
     custom_instructions: str | None = None,
+    comic_options: dict | None = None,
 ) -> tuple[str, str]:
     job_id = str(uuid4())
     job = TranslationJob(
@@ -603,6 +682,7 @@ def _create_and_dispatch_translation_job(
         include_explanations=include_explanations,
         summarize=summarize,
         custom_instructions=(custom_instructions or "").strip() or None,
+        comic_options=comic_options,
     )
     db.add(job)
     db.commit()
@@ -727,14 +807,73 @@ async def run_ai_agent(
     )
 
 
-def _extract_cached_job_payload(job: TranslationJob) -> tuple[dict | None, list[dict] | None, dict | None, dict | None]:
-    """Reuse stored extraction, context profile, summary, and translations from a job without re-running OCR."""
-    cp = job.context_profile if isinstance(job.context_profile, dict) else None
+def _load_full_translated_txt(job: TranslationJob, job_res: dict) -> str:
+    """Read complete translated output text from disk (preferred) or inline job result."""
+    if job.output_txt:
+        txt_path = Path(settings.OUTPUT_DIR) / job.output_txt
+        if txt_path.exists():
+            try:
+                raw = txt_path.read_text(encoding="utf-8", errors="ignore").strip()
+                if raw:
+                    return raw
+            except OSError:
+                pass
+    return str(job_res.get("translated_text") or "").strip()
+
+
+def _extract_cached_job_payload(
+    job: TranslationJob,
+) -> tuple[dict | None, list[dict] | None, dict | None, dict | None, dict | None]:
+    """
+    Reuse stored extraction, context profile, summary, and full translated text/segments
+    from a job (chat_index sidecar, checkpoint_data, or output_txt) without re-running OCR.
+    """
+    cp = dict(job.context_profile) if isinstance(job.context_profile, dict) else None
+    if isinstance(job.glossary, dict) and job.glossary:
+        cp = {**(cp or {}), "glossary": {**((cp or {}).get("glossary") or {}), **job.glossary}}
+
     job_res = job.result if isinstance(job.result, dict) else {}
     checkpoint = job.checkpoint_data if isinstance(job.checkpoint_data, dict) else {}
-
     cached_summary = job_res.get("agent_summary") or job_res.get("summary") or None
+    total_pages = int(job_res.get("pages") or 1)
 
+    translation_meta = {
+        "job_id": str(job.id),
+        "status": job.status,
+        "source_lang": job.source_lang,
+        "target_lang": job.target_lang,
+        "source_lang_name": job_res.get("source_lang_name"),
+        "target_lang_name": job_res.get("target_lang_name"),
+    }
+
+    # 1. Preferred: compact full bilingual segment sidecar written at job completion
+    sidecar_path = Path(settings.OUTPUT_DIR) / f"chat_index_{job.id}.json"
+    if sidecar_path.exists():
+        try:
+            sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+            segs = sidecar.get("segments") or []
+            if segs:
+                pages_n = int(sidecar.get("pages") or total_pages or 1)
+                extracted = {
+                    "text": "\n".join((s.get("translated_text") or s.get("text") or "") for s in segs),
+                    "pages": pages_n,
+                    "segments": [
+                        {
+                            "segment_id": str(s.get("segment_id") or f"seg_{i+1}"),
+                            "page_number": int(s.get("page_number") or 1),
+                            "text": str(s.get("text") or s.get("translated_text") or ""),
+                        }
+                        for i, s in enumerate(segs)
+                    ],
+                    "method": "translated_chat_index",
+                    "ocr_pages": [],
+                    "warnings": [],
+                }
+                return extracted, list(segs), cp, cached_summary, translation_meta
+        except Exception:
+            pass
+
+    # 2. In-flight or failed job checkpoint data
     translated_segments: list[dict] | None = None
     translated_by_id = checkpoint.get("translated_by_id")
     if isinstance(translated_by_id, dict) and translated_by_id:
@@ -752,14 +891,67 @@ def _extract_cached_job_payload(job: TranslationJob) -> tuple[dict | None, list[
     ):
         extracted = {
             "text": extracted_cache.get("text") or "",
-            "pages": int(extracted_cache.get("pages") or 1),
+            "pages": int(extracted_cache.get("pages") or total_pages or 1),
             "segments": list(extracted_cache.get("segments") or []),
             "method": extracted_cache.get("method") or "cached",
             "ocr_pages": list(extracted_cache.get("ocr_pages") or []),
             "warnings": [],
         }
 
-    return extracted, translated_segments, cp, cached_summary
+    # 3. Completed job without sidecar (older runs): reconstruct full corpus from output_txt + preview
+    if extracted is None and job.status == "completed":
+        full_txt = _load_full_translated_txt(job, job_res)
+        if full_txt or translated_segments:
+            synth_segs: list[dict] = list(translated_segments or [])
+            seen_tr = {
+                str(s.get("translated_text") or "").strip()
+                for s in synth_segs
+                if (s.get("translated_text") or "").strip()
+            }
+            paras = [
+                p.strip()
+                for p in re.split(r"\n{2,}", full_txt)
+                if p.strip()
+                and not p.strip().startswith("=== SUMMARY ===")
+                and not p.strip().startswith("[Genre:")
+            ]
+            # Append any paragraphs beyond segments_preview with estimated page numbers
+            extra_paras = [p for p in paras if p not in seen_tr]
+            total_p = max(1, total_pages)
+            base_page = max((int(s.get("page_number") or 1) for s in synth_segs), default=1)
+            for idx, para in enumerate(extra_paras):
+                est_page = (
+                    min(total_p, base_page + int(((idx + 1) / max(1, len(extra_paras))) * max(0, total_p - base_page)))
+                    if total_p > base_page
+                    else base_page
+                )
+                seg_obj = {
+                    "segment_id": f"txt_{idx + 1}",
+                    "page_number": est_page,
+                    "text": para,
+                    "translated_text": para,
+                }
+                synth_segs.append(seg_obj)
+
+            if synth_segs:
+                translated_segments = synth_segs
+                extracted = {
+                    "text": full_txt or "\n".join(s.get("translated_text") or s.get("text") or "" for s in synth_segs),
+                    "pages": total_p,
+                    "segments": [
+                        {
+                            "segment_id": str(s.get("segment_id") or f"s_{i+1}"),
+                            "page_number": int(s.get("page_number") or 1),
+                            "text": str(s.get("text") or s.get("translated_text") or ""),
+                        }
+                        for i, s in enumerate(synth_segs)
+                    ],
+                    "method": "completed_output_txt",
+                    "ocr_pages": [],
+                    "warnings": [],
+                }
+
+    return extracted, translated_segments, cp, cached_summary, translation_meta
 
 
 @router.post(
@@ -783,6 +975,7 @@ async def chat_with_document(
     extracted: dict | None = None
     context_profile: dict | None = None
     cached_summary: dict | None = None
+    translation_meta: dict | None = None
 
     if request.job_id:
         job = db.query(TranslationJob).filter(TranslationJob.id == str(request.job_id)).first()
@@ -848,7 +1041,7 @@ async def chat_with_document(
             )
 
     if job is not None:
-        extracted, translated_segments, context_profile, cached_summary = _extract_cached_job_payload(job)
+        extracted, translated_segments, context_profile, cached_summary, translation_meta = _extract_cached_job_payload(job)
 
     analysis_summary = (
         dict(doc.analysis_summary)
@@ -916,6 +1109,7 @@ async def chat_with_document(
             context_profile=context_profile,
             cached_summary=cached_summary,
             analysis_summary=analysis_summary,
+            translation_meta=translation_meta,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -1067,6 +1261,7 @@ async def get_job_status(
                 TranslationJob.output_pdf,
                 TranslationJob.output_docx,
                 TranslationJob.output_txt,
+                TranslationJob.usage_stats,
                 TranslationJob.error,
                 TranslationJob.created_at,
                 TranslationJob.completed_at,
@@ -1083,6 +1278,13 @@ async def get_job_status(
         "docx": job.output_docx,
         "txt": job.output_txt,
     }
+    stats = job.usage_stats or {}
+    telemetry = stats.get("live_telemetry") if isinstance(stats, dict) else None
+    failed_batches_meta = (
+        (job.checkpoint_data or {}).get("failed_batches")
+        if include_result and isinstance(job.checkpoint_data, dict)
+        else None
+    )
     return JobStatusResponse(
         job_id=UUID(job.id),
         status=job.status,
@@ -1095,10 +1297,87 @@ async def get_job_status(
         context_profile=job.context_profile if include_result else None,
         output_files=output_files,
         usage_stats=job.usage_stats if include_result else None,
+        telemetry=telemetry,
+        failed_batches=failed_batches_meta,
         result=job.result if include_result else None,
         error=job.error,
         created_at=job.created_at,
         completed_at=job.completed_at,
+    )
+
+
+@router.get("/jobs/{job_id}/events", tags=["Translation"])
+async def stream_job_events(
+    job_id: UUID,
+    token: Optional[str] = Query(None, description="Bearer JWT when connecting via browser EventSource"),
+    request: Request = None,
+    db: Session = Depends(get_db),
+):
+    """Server-Sent Events stream emitting live page/batch throughput telemetry."""
+    auth_hdr = request.headers.get("authorization", "") if request else ""
+    raw_token = (
+        auth_hdr[7:].strip()
+        if auth_hdr.lower().startswith("bearer ")
+        else (token or "").strip()
+    )
+    if not raw_token:
+        raise HTTPException(status_code=401, detail="Authentication token required")
+    username = verify_token(raw_token)
+    if not username:
+        raise HTTPException(status_code=401, detail="Invalid or expired token")
+    user = db.query(User).filter(User.username == username).first()
+    if not user:
+        raise HTTPException(status_code=401, detail="User not found")
+    initial_job = db.query(TranslationJob).filter(TranslationJob.id == str(job_id)).first()
+    if not initial_job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if initial_job.user_id != user.id:
+        raise HTTPException(status_code=403, detail="You do not have access to this job")
+
+    async def _event_generator():
+        last_sig = ""
+        ticks = 0
+        while ticks < 1800:
+            with SessionLocal() as poll_db:
+                row = (
+                    poll_db.query(
+                        TranslationJob.status,
+                        TranslationJob.progress,
+                        TranslationJob.current_step,
+                        TranslationJob.usage_stats,
+                        TranslationJob.error,
+                    )
+                    .filter(TranslationJob.id == str(job_id))
+                    .first()
+                )
+            if not row:
+                yield f"data: {json.dumps({'status': 'not_found'})}\n\n"
+                break
+            st, prog, step, ustats, err = row
+            tel = (ustats or {}).get("live_telemetry") if isinstance(ustats, dict) else None
+            payload = {
+                "job_id": str(job_id),
+                "status": st,
+                "progress": prog,
+                "current_step": step,
+                "telemetry": tel,
+                "failed_batches_count": int((ustats or {}).get("failed_batches_count", 0)) if isinstance(ustats, dict) else 0,
+                "warnings": (ustats or {}).get("warnings", []) if isinstance(ustats, dict) else [],
+                "error": err,
+            }
+            sig = json.dumps(payload, sort_keys=True)
+            if sig != last_sig:
+                last_sig = sig
+                yield f"data: {json.dumps(payload)}\n\n"
+            if st in {"completed", "failed", "cancelled"}:
+                break
+            ticks += 1
+            await asyncio.sleep(0.8)
+
+    return StreamingResponse(
+        _event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 
@@ -1147,6 +1426,42 @@ async def download_translated_document(
     )
 
 
+@router.post("/jobs/{job_id}/cancel", response_model=JobResponse, tags=["Translation"])
+async def cancel_translation_job(
+    job_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Stop an active translation job cooperatively while keeping saved checkpoints intact."""
+    job = db.query(TranslationJob).filter(TranslationJob.id == str(job_id)).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.user_id != current_user.id:
+        raise HTTPException(status_code=403, detail="You do not have access to this job")
+    if job.status == "completed":
+        raise HTTPException(status_code=409, detail="Completed jobs cannot be stopped")
+    if job.status in {"failed", "cancelled"}:
+        return JobResponse(
+            job_id=UUID(job.id),
+            status=job.status,
+            message=f"Translation job is already {job.status}.",
+        )
+
+    from datetime import datetime, timezone
+
+    job.status = "cancelled"
+    job.current_step = "Stopped by user"
+    job.error = "Translation stopped by user."
+    job.completed_at = datetime.now(timezone.utc)
+    db.commit()
+
+    return JobResponse(
+        job_id=UUID(job.id),
+        status="cancelled",
+        message="Translation stopped. Saved progress is preserved if you want to retry later.",
+    )
+
+
 @router.post("/jobs/{job_id}/retry", response_model=JobResponse, tags=["Translation"])
 async def retry_translation_job(
     job_id: UUID,
@@ -1154,16 +1469,16 @@ async def retry_translation_job(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Resume a failed translation job from its last saved batch checkpoint."""
+    """Resume a failed or stopped translation job from its last saved batch checkpoint."""
     job = db.query(TranslationJob).filter(TranslationJob.id == str(job_id)).first()
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
     if job.user_id != current_user.id:
         raise HTTPException(status_code=403, detail="You do not have access to this job")
-    if job.status != "failed":
+    if job.status not in {"failed", "cancelled"}:
         raise HTTPException(
             status_code=409,
-            detail=f"Only failed jobs can be retried (current status: {job.status})",
+            detail=f"Only failed or stopped jobs can be retried (current status: {job.status})",
         )
 
     job.status = "pending"
@@ -1181,6 +1496,109 @@ async def retry_translation_job(
     )
 
 
+@router.post("/jobs/{job_id}/retry-failed-batches", response_model=JobResponse, tags=["Translation"])
+async def retry_failed_batches(
+    job_id: UUID,
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Retry ONLY failed batches saved in checkpoint while preserving completed segments."""
+    job = db.query(TranslationJob).filter(TranslationJob.id == str(job_id)).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.user_id != current_user.id:
+        raise HTTPException(status_code=403, detail="You do not have access to this job")
+    cp = job.checkpoint_data or {}
+    failed_list = cp.get("failed_batches") if isinstance(cp, dict) else None
+    if not cp and job.status == "completed":
+        raise HTTPException(status_code=409, detail="No failed batches recorded for this completed job.")
+
+    job.status = "pending"
+    job.error = None
+    job.completed_at = None
+    n_fail = len(failed_list) if isinstance(failed_list, list) else 0
+    job.current_step = f"Retrying {n_fail or 'failed'} batch(es) using saved progress"
+    db.commit()
+
+    dispatched_via = _dispatch_translation_job(job.id, background_tasks)
+    return JobResponse(
+        job_id=UUID(job.id),
+        status="pending",
+        message=f"Failed-batch retry queued ({dispatched_via}).",
+    )
+
+
+@router.post("/jobs/{job_id}/corrections", tags=["Translation Memory"])
+async def save_segment_correction(
+    job_id: UUID,
+    payload: CorrectionFeedbackRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Approve, edit, or reject a translated segment cleanly with explicit consent control."""
+    from app.services.translation_memory import get_tm_store
+
+    job = db.query(TranslationJob).filter(TranslationJob.id == str(job_id)).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.user_id != current_user.id:
+        raise HTTPException(status_code=403, detail="You do not have access to this job")
+
+    tm = get_tm_store()
+    rec = tm.record_correction(
+        user_id=current_user.id,
+        job_id=str(job_id),
+        segment_id=payload.segment_id,
+        source_text=payload.source_text,
+        original_translation=payload.original_translation,
+        corrected_translation=payload.corrected_translation,
+        source_lang=payload.source_lang,
+        target_lang=payload.target_lang,
+        status=payload.status,
+        style=payload.style,
+        consent_for_improvement=payload.consent_for_improvement,
+    )
+    return rec
+
+
+@router.get("/jobs/{job_id}/corrections", tags=["Translation Memory"])
+async def list_job_corrections(
+    job_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """List user-owned translation approvals and edits for a job."""
+    from app.services.translation_memory import get_tm_store
+
+    job = db.query(TranslationJob).filter(TranslationJob.id == str(job_id)).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.user_id != current_user.id:
+        raise HTTPException(status_code=403, detail="You do not have access to this job")
+    return {"corrections": get_tm_store().list_corrections(current_user.id, str(job_id))}
+
+
+@router.get("/cache/stats", tags=["Cache"])
+async def get_user_cache_stats(current_user: User = Depends(get_current_user)):
+    """Inspect current user's isolated multi-level cache usage statistics."""
+    from app.services.cache_manager import get_cache_manager
+
+    return get_cache_manager().stats(current_user.id)
+
+
+@router.delete("/cache", tags=["Cache"])
+async def clear_user_cache(
+    level: Optional[str] = Query(None, description="Optional level: extraction | terminology | translation | document"),
+    current_user: User = Depends(get_current_user),
+):
+    """Clear the authenticated user's isolated translation/extraction cache cleanly."""
+    from app.services.cache_manager import get_cache_manager
+
+    removed = get_cache_manager().clear_user_cache(current_user.id, level=level)
+    return {"cleared_entries": removed, "level": level or "all"}
+
+
 @router.delete("/jobs/{job_id}", tags=["Translation"])
 async def delete_translation_job(
     job_id: UUID,
@@ -1194,7 +1612,15 @@ async def delete_translation_job(
     if job.user_id != current_user.id:
         raise HTTPException(status_code=403, detail="You do not have access to this job")
 
-    for fname in (job.output_pdf, job.output_docx, job.output_txt):
+    for fname in (
+        job.output_pdf,
+        job.output_docx,
+        job.output_txt,
+        f"chat_index_{job.id}.json",
+        f"comic_state_{job.id}.json",
+        f"translated_{job.id}_annotated.pdf",
+        f"translated_{job.id}_transcript.pdf",
+    ):
         if fname:
             p = Path(settings.OUTPUT_DIR) / fname
             if p.exists():
@@ -1202,6 +1628,11 @@ async def delete_translation_job(
                     p.unlink()
                 except OSError:
                     pass
+    import shutil
+
+    cache_dir = Path(settings.COMIC_CACHE_DIR) / str(job.id)
+    if cache_dir.exists():
+        shutil.rmtree(cache_dir, ignore_errors=True)
 
     db.delete(job)
     db.commit()
@@ -1234,7 +1665,7 @@ async def delete_uploaded_document(
 
     # Delete associated finished/failed jobs & outputs cleanly
     for job in db.query(TranslationJob).filter(TranslationJob.document_id == doc.id).all():
-        for fname in (job.output_pdf, job.output_docx, job.output_txt):
+        for fname in (job.output_pdf, job.output_docx, job.output_txt, f"chat_index_{job.id}.json"):
             if fname:
                 p = Path(settings.OUTPUT_DIR) / fname
                 if p.exists():

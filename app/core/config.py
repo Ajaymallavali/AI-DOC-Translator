@@ -18,7 +18,8 @@ class Settings(BaseSettings):
     # Security
     SECRET_KEY: str = "change-this-in-production-to-a-long-random-secret-key"
     ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 720
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 30
     DEMO_ADMIN_ENABLED: bool = True
     DEMO_ADMIN_USERNAME: str = "admin"
     DEMO_ADMIN_PASSWORD: str = "admin"
@@ -69,7 +70,7 @@ class Settings(BaseSettings):
 
     # Local Ollama (zero-API-key local LLM)
     OLLAMA_ENABLED: bool = False
-    OLLAMA_BASE_URL: str = "http://host.docker.internal:11434/v1"
+    OLLAMA_BASE_URL: str = "http://127.0.0.1:11434/v1"
     OLLAMA_MODEL: str = "qwen2.5:3b"
 
     # OpenAI-compatible (optional)
@@ -90,10 +91,20 @@ class Settings(BaseSettings):
     OCR_MIN_PAGE_CHARS: int = 25
     TESSERACT_CMD: str = ""
 
+    # Comic / Manga Engine Configuration
+    COMIC_OCR_PROVIDERS: str = "auto"
+    COMIC_DEFAULT_DPI: int = 180
+    COMIC_HIGH_ACCURACY_DPI: int = 280
+    COMIC_MAX_WORKERS: int = 4
+    COMIC_INPAINT_METHOD: str = "auto"
+    COMIC_CACHE_DIR: str = "./outputs/comic_cache"
+    COMIC_CONFIDENCE_REVIEW_THRESHOLD: float = 0.68
+
     # Cost / Scale Processing Guardrails (supports up to ~1,500-page documents)
     MAX_DOCUMENT_PAGES: int = 1500
     MAX_DOCUMENT_CHARS: int = 5_000_000
-    LLM_BATCH_CHARS: int = 3200
+    LLM_BATCH_CHARS: int = 12000
+    LLM_CONCURRENCY: int = 6
     MAX_LLM_CALLS_PER_JOB: int = 2500
     MAX_INLINE_RESULT_CHARS: int = 250_000
 

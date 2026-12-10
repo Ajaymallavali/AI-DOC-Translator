@@ -11,9 +11,11 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import zipfile
 import zlib
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -188,8 +190,10 @@ def _extract_pdf(
 
         llm_ocr_client = LLMClient()
         ocr_state: dict[str, Any] = {
+            "lock": threading.Lock(),
             "tesseract_ok": True,
             "vision_client": llm_ocr_client if llm_ocr_client.supports_vision else None,
+            "vision_blocked": False,
             "rapidocr_attempted": False,
             "rapidocr_reader": None,
             "winocr_checked": False,
@@ -198,9 +202,73 @@ def _extract_pdf(
 
         limit = min(total_pages, max_pages) if max_pages else total_pages
         checkpoint_every = max(5, limit // 20)
-        missed_ocr_pages: list[int] = []
-        last_inferred_lang = source_lang
         ocr_attempts = 0
+        # Collect per-page results keyed by page_num so parallel OCR merges in exact page order
+        page_slots: dict[int, dict[str, Any]] = {
+            int(pm.get("page_number", 0)): {
+                "meta": pm,
+                "segments": [s for s in segments if int(s.get("page_number", 0)) == int(pm.get("page_number", 0))],
+                "used_ocr": bool(pm.get("used_ocr")),
+            }
+            for pm in pages_meta
+            if pm.get("page_number")
+        }
+        pending_ocr: list[dict[str, Any]] = []
+        text_pages_count = 0
+        scanned_pages_count = 0
+
+        def _flush_pending_ocr() -> None:
+            nonlocal ocr_available
+            if not pending_ocr:
+                return
+            is_monkeypatched = _ocr_pdf_page is not _ORIG_OCR_PDF_PAGE
+            if is_monkeypatched:
+                batch_outcomes = []
+                for t in pending_ocr:
+                    p_idx = int(t["page_num"]) - 1
+                    segs, ok, warn = _ocr_pdf_page(
+                        doc[p_idx],
+                        t["page_num"],
+                        source_lang=t["inferred_lang"],
+                        ocr_state=ocr_state,
+                    )
+                    batch_outcomes.append((t["page_num"], segs, ok, warn))
+            else:
+                workers = min(4, max(1, (os.cpu_count() or 2)), len(pending_ocr))
+
+                def _run_ocr_task(task: dict[str, Any]) -> tuple[int, list[dict[str, Any]], bool, str | None]:
+                    segs, ok, warn = _ocr_pdf_page_from_bytes(
+                        png_bytes=task["png_bytes"],
+                        page_w=task["width"],
+                        page_h=task["height"],
+                        page_num=task["page_num"],
+                        dpi=task["dpi"],
+                        source_lang=task["inferred_lang"],
+                        ocr_state=ocr_state,
+                    )
+                    return task["page_num"], segs, ok, warn
+
+                if workers <= 1:
+                    batch_outcomes = [_run_ocr_task(t) for t in pending_ocr]
+                else:
+                    with ThreadPoolExecutor(max_workers=workers) as pool:
+                        batch_outcomes = list(pool.map(_run_ocr_task, pending_ocr))
+
+            for pnum, ocr_segs, ocr_ok, ocr_warn in batch_outcomes:
+                if not ocr_ok:
+                    ocr_available = False
+                if ocr_warn and ocr_warn not in warnings:
+                    warnings.append(ocr_warn)
+                slot = page_slots[pnum]
+                if ocr_segs:
+                    slot["segments"] = ocr_segs
+                    slot["used_ocr"] = True
+                    slot["meta"]["used_ocr"] = True
+                    slot["meta"]["segments_count"] = len(ocr_segs)
+                    if pnum not in ocr_pages:
+                        ocr_pages.append(pnum)
+            pending_ocr.clear()
+
         for page_idx in range(start_page_idx, limit):
             page = doc[page_idx]
             page_num = page_idx + 1
@@ -209,7 +277,7 @@ def _extract_pdf(
                 progress_cb(
                     min(14, pct),
                     "processing",
-                    f"Extracting & OCR page {page_num}/{limit} ({len(segments)} text blocks)",
+                    f"Extracting page {page_num}/{limit}",
                 )
             width = float(page.rect.width)
             height = float(page.rect.height)
@@ -234,12 +302,32 @@ def _extract_pdf(
 
             page_segments = _extract_pdf_page_blocks(page, page_num, source_lang=inferred_lang)
             page_chars = sum(len(s["text"]) for s in page_segments)
-            used_ocr = False
+            if page_chars >= settings.OCR_MIN_PAGE_CHARS:
+                text_pages_count += 1
 
+            has_visual_content = False
             if settings.OCR_ENABLED and ocr_available and page_chars < settings.OCR_MIN_PAGE_CHARS:
+                try:
+                    has_visual_content = bool(page.get_images(full=False)) or bool(page.get_drawings())
+                except Exception:
+                    has_visual_content = True
+
+            page_slots[page_num] = {
+                "meta": {
+                    "page_number": page_num,
+                    "width": width,
+                    "height": height,
+                    "used_ocr": False,
+                    "segments_count": len(page_segments),
+                },
+                "segments": page_segments,
+                "used_ocr": False,
+            }
+
+            if settings.OCR_ENABLED and ocr_available and page_chars < settings.OCR_MIN_PAGE_CHARS and has_visual_content:
+                scanned_pages_count += 1
                 if max_pages is not None and page_idx >= 2 and not ocr_state.get("tesseract_ok", True):
-                    # During quick /analyze preview, cap Vision/fallback OCR to first 2 pages for speed
-                    ocr_segs, ocr_ok, ocr_warn = [], True, None
+                    pass
                 elif max_ocr_pages is not None and ocr_attempts >= max_ocr_pages:
                     sample_note = (
                         f"Sampled OCR on first {max_ocr_pages} scanned page(s) out of {total_pages} "
@@ -247,85 +335,72 @@ def _extract_pdf(
                     )
                     if sample_note not in warnings:
                         warnings.append(sample_note)
-                    ocr_segs, ocr_ok, ocr_warn = [], True, None
                 else:
                     ocr_attempts += 1
-                    ocr_segs, ocr_ok, ocr_warn = _ocr_pdf_page(
-                        page,
-                        page_num,
-                        source_lang=inferred_lang,
-                        ocr_state=ocr_state,
+                    use_vis_dpi = bool(
+                        not ocr_state.get("tesseract_ok", True)
+                        and ocr_state.get("vision_client")
+                        and not ocr_state.get("vision_blocked")
                     )
-                if not ocr_ok:
-                    ocr_available = False
-                if ocr_warn and ocr_warn not in warnings:
-                    warnings.append(ocr_warn)
-                if ocr_segs:
-                    page_segments = ocr_segs
-                    used_ocr = True
-                    ocr_pages.append(page_num)
-                elif max_pages is None and max_ocr_pages is None and ocr_available and (ocr_warn or ocr_state.get("vision_client")):
-                    missed_ocr_pages.append(page_idx)
-                last_inferred_lang = inferred_lang
+                    dpi = min(144, settings.OCR_DPI) if use_vis_dpi else settings.OCR_DPI
+                    pix = page.get_pixmap(dpi=dpi)
+                    pending_ocr.append(
+                        {
+                            "page_num": page_num,
+                            "width": width,
+                            "height": height,
+                            "dpi": dpi,
+                            "inferred_lang": inferred_lang,
+                            "png_bytes": pix.tobytes("png"),
+                        }
+                    )
+                    # Flush parallel OCR in bounded batches of 8 pages to bound peak memory on 1000p docs
+                    if len(pending_ocr) >= 8:
+                        _flush_pending_ocr()
 
-            segments.extend(page_segments)
-            pages_meta.append(
-                {
-                    "page_number": page_num,
-                    "width": width,
-                    "height": height,
-                    "used_ocr": used_ocr,
-                    "segments_count": len(page_segments),
-                }
-            )
             if ocr_checkpoint_cb and max_pages is None and (page_num % checkpoint_every == 0 or page_num == limit):
+                _flush_pending_ocr()
+                ordered_keys = sorted(page_slots)
+                ckpt_segments: list[dict[str, Any]] = []
+                ckpt_meta: list[dict[str, Any]] = []
+                for k in ordered_keys:
+                    ckpt_segments.extend(page_slots[k]["segments"])
+                    ckpt_meta.append(page_slots[k]["meta"])
                 ocr_checkpoint_cb(
                     {
                         "last_page": page_num,
-                        "segments": segments,
-                        "pages_meta": pages_meta,
-                        "ocr_pages": ocr_pages,
+                        "segments": ckpt_segments,
+                        "pages_meta": ckpt_meta,
+                        "ocr_pages": sorted(ocr_pages),
                     }
                 )
             if page_idx > 0 and page_idx % 100 == 0:
                 gc.collect()
 
-        # 2nd-pass recovery for any comic/scanned pages that returned 0 blocks or transient errors
-        if missed_ocr_pages and ocr_available and max_pages is None and max_ocr_pages is None:
-            for retry_idx in missed_ocr_pages[:15]:
-                r_page = doc[retry_idx]
-                r_num = retry_idx + 1
-                if progress_cb:
-                    progress_cb(14, "processing", f"Retrying missed OCR text on page {r_num}/{limit}")
-                rec_segs, _, _ = _ocr_pdf_page(
-                    r_page,
-                    r_num,
-                    source_lang=last_inferred_lang,
-                    ocr_state=ocr_state,
-                )
-                if rec_segs:
-                    segments.extend(rec_segs)
-                    if r_num not in ocr_pages:
-                        ocr_pages.append(r_num)
-                    for pm in pages_meta:
-                        if pm["page_number"] == r_num:
-                            pm["used_ocr"] = True
-                            pm["segments_count"] = len(rec_segs)
-                            break
-            segments.sort(key=lambda s: (int(s.get("page_number", 1)), int(s.get("block_index", 0))))
-            ocr_pages.sort()
+        _flush_pending_ocr()
+        ordered_keys = sorted(page_slots)
+        segments = []
+        pages_meta = []
+        for k in ordered_keys:
+            segments.extend(page_slots[k]["segments"])
+            pages_meta.append(page_slots[k]["meta"])
+        ocr_pages.sort()
     finally:
         doc.close()
 
     full_text = "\n\n".join(seg["text"] for seg in segments if seg["text"].strip())
     if ocr_pages and len(ocr_pages) == len(pages_meta):
         method = "ocr"
+        pipeline_route = "SCANNED_PDF"
     elif ocr_pages:
         method = "pymupdf+ocr"
+        pipeline_route = "MIXED_PDF"
     elif not segments:
         method = "scanned-image-pdf"
+        pipeline_route = "SCANNED_PDF"
     else:
         method = "pymupdf"
+        pipeline_route = "MIXED_PDF" if scanned_pages_count > 0 and text_pages_count > 0 else "TEXT_PDF"
 
     return {
         "text": full_text,
@@ -333,6 +408,7 @@ def _extract_pdf(
         "pages_meta": pages_meta,
         "segments": segments,
         "method": method,
+        "pipeline_route": pipeline_route,
         "ocr_pages": ocr_pages,
         "ocr_available": ocr_available,
         "metadata_hints": {
@@ -430,8 +506,10 @@ def _ocr_pdf_page(
       4. Windows built-in WinRT OCR (when matching OS OCR pack is installed)
     """
     state = ocr_state if ocr_state is not None else {
+        "lock": threading.Lock(),
         "tesseract_ok": True,
         "vision_client": None,
+        "vision_blocked": False,
         "rapidocr_attempted": False,
         "rapidocr_reader": None,
         "winocr_checked": False,
@@ -440,24 +518,58 @@ def _ocr_pdf_page(
 
     dpi = (
         min(144, settings.OCR_DPI)
-        if (not state.get("tesseract_ok", True) and state.get("vision_client"))
+        if (not state.get("tesseract_ok", True) and state.get("vision_client") and not state.get("vision_blocked"))
         else settings.OCR_DPI
     )
     scale = 72.0 / float(dpi)
-    pix = None
+    pix = page.get_pixmap(dpi=dpi)
+    png_bytes = pix.tobytes("png")
+    rect_obj = getattr(page, "rect", None)
+    page_w = float(rect_obj.width) if rect_obj is not None else float(getattr(pix, "width", 595)) * scale
+    page_h = float(rect_obj.height) if rect_obj is not None else float(getattr(pix, "height", 842)) * scale
+    return _ocr_pdf_page_from_bytes(
+        png_bytes=png_bytes,
+        page_w=page_w,
+        page_h=page_h,
+        page_num=page_num,
+        dpi=dpi,
+        source_lang=source_lang,
+        ocr_state=state,
+    )
+
+
+_ORIG_OCR_PDF_PAGE = _ocr_pdf_page
+
+
+def _ocr_pdf_page_from_bytes(
+    png_bytes: bytes,
+    page_w: float,
+    page_h: float,
+    page_num: int,
+    dpi: int,
+    source_lang: str | None = None,
+    ocr_state: dict[str, Any] | None = None,
+) -> tuple[list[dict[str, Any]], bool, str | None]:
+    """Thread-safe OCR pipeline operating purely on pre-rendered PNG bytes."""
+    state = ocr_state if ocr_state is not None else {
+        "lock": threading.Lock(),
+        "tesseract_ok": True,
+        "vision_client": None,
+        "vision_blocked": False,
+        "rapidocr_attempted": False,
+        "rapidocr_reader": None,
+        "winocr_checked": False,
+        "winocr_tag": None,
+    }
+    lock = state.get("lock") or threading.Lock()
+    scale = 72.0 / float(dpi)
     img = None
-    png_bytes: bytes | None = None
     tess_warn: str | None = None
 
     try:
         from PIL import Image
 
-        pix = page.get_pixmap(dpi=dpi)
-        png_bytes = pix.tobytes("png")
         img = Image.open(io.BytesIO(png_bytes))
-        rect_obj = getattr(page, "rect", None)
-        page_w = float(rect_obj.width) if rect_obj is not None else float(img.width) * scale
-        page_h = float(rect_obj.height) if rect_obj is not None else float(img.height) * scale
 
         # Tier 1: Tesseract OCR
         if state.get("tesseract_ok", True):
@@ -467,13 +579,18 @@ def _ocr_pdf_page(
                 scale=scale,
                 source_lang=source_lang,
             )
-            state["tesseract_ok"] = tess_ok
+            with lock:
+                state["tesseract_ok"] = tess_ok
             if segs:
                 return segs, True, None
 
-        # Tier 2: Vision AI Engine (handles manga speech bubbles natively using compact JPEG!)
+        # Tier 2: Vision AI Engine (circuit-broken immediately on auth/403 policy failures)
         vision_client = state.get("vision_client")
-        if vision_client is not None and getattr(vision_client, "supports_vision", False):
+        if (
+            vision_client is not None
+            and getattr(vision_client, "supports_vision", False)
+            and not state.get("vision_blocked")
+        ):
             jpg_buf = io.BytesIO()
             img.convert("RGB").save(jpg_buf, format="JPEG", quality=88, optimize=True)
             segs, vis_warn = _ocr_page_vision(
@@ -489,15 +606,20 @@ def _ocr_pdf_page(
                 return segs, True, None
             if vis_warn:
                 tess_warn = vis_warn
+                low_warn = vis_warn.lower()
+                if any(tok in low_warn for tok in ("403", "401", "not allowed by policy", "api key not valid", "permission_denied")):
+                    with lock:
+                        state["vision_blocked"] = True
 
         # Tier 3: RapidOCR (pure Python ONNX OCR if installed)
-        segs, rapid_ok = _ocr_page_rapidocr(
-            png_bytes=png_bytes,
-            page_num=page_num,
-            scale=scale,
-            source_lang=source_lang,
-            state=state,
-        )
+        with lock:
+            segs, rapid_ok = _ocr_page_rapidocr(
+                png_bytes=png_bytes,
+                page_num=page_num,
+                scale=scale,
+                source_lang=source_lang,
+                state=state,
+            )
         if segs:
             return segs, True, None
 

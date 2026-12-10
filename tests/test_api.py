@@ -57,6 +57,8 @@ def test_root_health_and_ui():
     assert "viewProcessing" in ui.text
     assert "viewResult" in ui.text
     assert "Open PDF in New Tab" in ui.text
+    assert "Fill Demo" not in ui.text
+    assert 'value="admin"' not in ui.text
 
 
 def test_languages_and_search():
@@ -975,6 +977,313 @@ def test_chat_summarization_cached_job_and_language_detection():
     assert "Dragon Ball Adventure Brief" in d2["answer"]
     assert "Defeat King Gourmet" in d2["answer"]
     assert d2["degraded"] is False
+
+
+def test_post_translation_chat_sidecar_output_txt_and_topic_summary(tmp_path):
+    from pathlib import Path
+    from uuid import uuid4
+    from app.core.config import settings
+    from app.db.database import SessionLocal
+    from app.db.models import TranslationJob, UploadedDocument
+    from app.services.job_runner import _write_chat_index
+
+    ui = client.get("/ui")
+    assert ui.status_code == 200
+    assert "openPostTranslationChat" in ui.text
+
+    token = _get_token("admin", "admin")
+    pdf_bytes = _make_sample_pdf_bytes(["Page 1 intro line"])
+    up = client.post(
+        "/api/v1/upload",
+        files={"file": ("full_translated_saga.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert up.status_code == 200
+    file_id = up.json()["job_id"]
+
+    # 1. Test chat_index sidecar written by job_runner after completion (with checkpoint_data=None)
+    job_id_sidecar = str(uuid4())
+    _write_chat_index(
+        job_id_sidecar,
+        pages=50,
+        pipeline_result={
+            "source_lang": "jpn_Jpan",
+            "target_lang": "eng_Latn",
+            "segments": [
+                {"segment_id": "s1", "page_number": 1, "text": "はじまり", "translated_text": "The story begins in the mountains."},
+                {"segment_id": "s45", "page_number": 45, "text": "グルメ王との決戦", "translated_text": "King Gourmet demands blood rubies before Shenron grants Pansy's village peace."},
+            ],
+        },
+    )
+
+    with SessionLocal() as db:
+        doc = db.query(UploadedDocument).filter(UploadedDocument.id == file_id).first()
+        job1 = TranslationJob(
+            id=job_id_sidecar,
+            user_id=doc.user_id,
+            document_id=doc.id,
+            status="completed",
+            progress=100,
+            current_step="Translation completed",
+            source_lang="jpn_Jpan",
+            target_lang="eng_Latn",
+            context_profile={"genre": "comic", "subject_summary": "Dragon Ball adventure."},
+            checkpoint_data=None,
+            result={
+                "source_lang_name": "Japanese",
+                "target_lang_name": "English",
+                "pages": 50,
+                "segments_preview": [{"segment_id": "s1", "page_number": 1, "text": "はじまり", "translated_text": "The story begins in the mountains."}],
+                "agent_summary": {
+                    "headline": "Generic Whole-Doc Headline",
+                    "executive_summary": "Generic overall summary.",
+                    "style": "executive",
+                    "target_language": "eng_Latn",
+                    "llm_used": True,
+                },
+            },
+        )
+        db.add(job1)
+        db.commit()
+
+    captured_prompts: list[str] = []
+
+    def _fake_llm(self, system_prompt, user_prompt, **kwargs):
+        captured_prompts.append(user_prompt)
+        return "**King Gourmet & Final Wish Summary:**\n- King Gourmet demanded blood rubies before Shenron restored peace to Pansy's village (Page 45)."
+
+    # Topic-focused summary ("summarize the King Gourmet battle...") must retrieve Page 45 from sidecar without calling extract_document
+    with patch("app.api.routes.extract_document", side_effect=AssertionError("Should use chat_index sidecar!")), \
+         patch("app.services.llm_client.LLMClient.is_configured", new=True), \
+         patch("app.services.llm_client.LLMClient.complete_text", new=_fake_llm):
+        res_topic = client.post(
+            "/api/v1/chat",
+            json={
+                "question": "summarize the King Gourmet battle and Shenron wish",
+                "job_id": job_id_sidecar,
+                "target_lang": "eng_Latn",
+            },
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    assert res_topic.status_code == 200, res_topic.text
+    dt = res_topic.json()
+    assert "King Gourmet" in dt["answer"]
+    assert "(Page 45)" in dt["answer"]
+    assert any("blood rubies" in p and "Page 45" in p for p in captured_prompts)
+
+    # 2. Test older completed job without sidecar reconstructs full text from output_txt
+    job_id_txt = str(uuid4())
+    txt_name = f"translated_{job_id_txt}.txt"
+    out_dir = Path(settings.OUTPUT_DIR)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / txt_name).write_text(
+        "Opening scene at Mt. Paozu.\n\nFinal battle in Gurumes Castle where Oolong and Goku rescue Pansy.",
+        encoding="utf-8",
+    )
+    with SessionLocal() as db:
+        doc = db.query(UploadedDocument).filter(UploadedDocument.id == file_id).first()
+        job2 = TranslationJob(
+            id=job_id_txt,
+            user_id=doc.user_id,
+            document_id=doc.id,
+            status="completed",
+            progress=100,
+            current_step="Translation completed",
+            source_lang="jpn_Jpan",
+            target_lang="eng_Latn",
+            checkpoint_data=None,
+            output_txt=txt_name,
+            result={"source_lang_name": "Japanese", "target_lang_name": "English", "pages": 20, "segments_preview": []},
+        )
+        db.add(job2)
+        db.commit()
+
+    with patch("app.api.routes.extract_document", side_effect=AssertionError("Should read output_txt!")), \
+         patch("app.services.llm_client.LLMClient.is_configured", new=False):
+        res_txt = client.post(
+            "/api/v1/chat",
+            json={"question": "What happened at Gurumes Castle?", "job_id": job_id_txt, "target_lang": "eng_Latn"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    assert res_txt.status_code == 200, res_txt.text
+    assert "Gurumes Castle" in res_txt.json()["answer"]
+
+    # Clean up generated sidecar & txt test artifacts
+    client.delete(f"/api/v1/jobs/{job_id_sidecar}", headers={"Authorization": f"Bearer {token}"})
+    client.delete(f"/api/v1/jobs/{job_id_txt}", headers={"Authorization": f"Bearer {token}"})
+    assert not (out_dir / f"chat_index_{job_id_sidecar}.json").exists()
+
+
+def test_session_refresh_flow_and_token_separation():
+    from datetime import timedelta
+    from app.core.config import settings
+    from app.core.rate_limit import reset_rate_limits
+    from app.core.security import create_access_token, create_refresh_token
+
+    reset_rate_limits()
+
+    # Default session TTL should support multi-hour translations cleanly
+    assert settings.ACCESS_TOKEN_EXPIRE_MINUTES >= 720
+    assert settings.REFRESH_TOKEN_EXPIRE_DAYS >= 7
+
+    # 1. Login returns access_token + refresh_token + expires_in
+    username = f"refreshuser_{id(object())}"
+    client.post("/api/v1/auth/register", json={"username": username, "password": "StrongPassword123!"})
+    login_res = client.post(
+        "/api/v1/auth/token",
+        data={"username": username, "password": "StrongPassword123!"},
+    )
+    assert login_res.status_code == 200, login_res.text
+    tokens = login_res.json()
+    assert tokens["access_token"]
+    assert tokens["refresh_token"]
+    assert tokens["expires_in"] == settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60
+
+    # 2. A refresh token must NOT be accepted directly as an API Bearer access token
+    bad_use = client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": f"Bearer {tokens['refresh_token']}"},
+    )
+    assert bad_use.status_code == 401
+
+    # 3. Refresh endpoint returns a fresh valid pair via refresh_token
+    ref_res = client.post(
+        "/api/v1/auth/refresh",
+        json={"refresh_token": tokens["refresh_token"]},
+    )
+    assert ref_res.status_code == 200, ref_res.text
+    refreshed = ref_res.json()
+    assert refreshed["access_token"]
+    assert refreshed["refresh_token"]
+    me_res = client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": f"Bearer {refreshed['access_token']}"},
+    )
+    assert me_res.status_code == 200
+    assert me_res.json()["username"] == username
+
+    # 4. Active unexpired access token without body upgrades cleanly to refresh_token
+    upgrade_res = client.post(
+        "/api/v1/auth/refresh",
+        json={},
+        headers={"Authorization": f"Bearer {refreshed['access_token']}"},
+    )
+    assert upgrade_res.status_code == 200, upgrade_res.text
+    assert upgrade_res.json()["refresh_token"]
+
+    # 5. Expired access token alone fails, whereas expired refresh token also fails
+    expired_access = create_access_token({"sub": username}, expires_delta=timedelta(seconds=-10))
+    expired_upgrade = client.post(
+        "/api/v1/auth/refresh",
+        json={},
+        headers={"Authorization": f"Bearer {expired_access}"},
+    )
+    assert expired_upgrade.status_code == 401
+
+    expired_refresh = create_refresh_token({"sub": username}, expires_delta=timedelta(seconds=-10))
+    bad_ref = client.post(
+        "/api/v1/auth/refresh",
+        json={"refresh_token": expired_refresh},
+    )
+    assert bad_ref.status_code == 401
+
+    # 6. UI contains silent token refresh & keep-alive logic
+    ui_html = client.get("/ui").text
+    assert "/auth/refresh" in ui_html
+    assert "refreshAccessToken" in ui_html
+    assert "aidoc_refresh_token" in ui_html
+
+
+def test_cancel_translation_job_retry_and_ui_stop_controls():
+    from pathlib import Path
+    from unittest.mock import patch
+    from uuid import uuid4
+    from app.core.rate_limit import reset_rate_limits
+    from app.db.database import SessionLocal
+    from app.db.models import TranslationJob, UploadedDocument
+    from app.services.job_runner import execute_translation_job
+
+    reset_rate_limits()
+    client.post(
+        "/api/v1/auth/register",
+        json={"username": "canceluser_tester", "password": "CancelTestPassword123!"},
+    )
+    token = _get_token("canceluser_tester", "CancelTestPassword123!")
+
+    up = client.post(
+        "/api/v1/upload",
+        headers={"Authorization": f"Bearer {token}"},
+        files={"file": ("cancel_sample.pdf", _make_sample_pdf_bytes(["Hello world.", "Second line."]), "application/pdf")},
+    )
+    assert up.status_code == 200, up.text
+    file_id = up.json()["job_id"]
+
+    job_id = str(uuid4())
+    with SessionLocal() as db:
+        doc = db.query(UploadedDocument).filter(UploadedDocument.id == file_id).first()
+        job = TranslationJob(
+            id=job_id,
+            user_id=doc.user_id,
+            document_id=doc.id,
+            status="translating",
+            progress=48,
+            current_step="Translating & refining grammar",
+            source_lang="eng_Latn",
+            target_lang="tel_Telu",
+            checkpoint_data={"translated_by_id": {"seg_1": {"text": "Hello", "translated_text": "నమస్కారం"}}},
+        )
+        db.add(job)
+        db.commit()
+
+    # 1. Stop / cancel active job preserves checkpoint & transitions cleanly
+    cancel_res = client.post(
+        f"/api/v1/jobs/{job_id}/cancel",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert cancel_res.status_code == 200, cancel_res.text
+    assert cancel_res.json()["status"] == "cancelled"
+
+    with SessionLocal() as db:
+        refreshed_job = db.query(TranslationJob).filter(TranslationJob.id == job_id).first()
+        assert refreshed_job.status == "cancelled"
+        assert refreshed_job.checkpoint_data is not None
+
+    # 2. Executing a cancelled job exits cleanly as cancelled without failing/overwriting
+    exec_res = execute_translation_job(job_id)
+    assert exec_res["status"] == "cancelled"
+
+    # 3. Cancelled job can be retried from saved checkpoint
+    with patch("app.api.routes._dispatch_translation_job", return_value="background_tasks"):
+        retry_res = client.post(
+            f"/api/v1/jobs/{job_id}/retry",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    assert retry_res.status_code == 200, retry_res.text
+    assert retry_res.json()["status"] == "pending"
+
+    # 4. Completed jobs cannot be cancelled (409 Conflict)
+    with SessionLocal() as db:
+        j = db.query(TranslationJob).filter(TranslationJob.id == job_id).first()
+        j.status = "completed"
+        db.commit()
+    done_cancel = client.post(
+        f"/api/v1/jobs/{job_id}/cancel",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert done_cancel.status_code == 409
+
+    # 5. UI exposes Stop Translation controls & accurate job created_at elapsed helper
+    ui_html = client.get("/ui").text
+    assert "stopExecBtn" in ui_html
+    assert "stopActiveJob" in ui_html
+    assert "cancelJob" in ui_html
+    assert "parseJobCreatedAtMs" in ui_html
+    assert "/cancel" in ui_html
+
+    client.delete(f"/api/v1/jobs/{job_id}", headers={"Authorization": f"Bearer {token}"})
+
+
+
 
 
 

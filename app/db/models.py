@@ -90,6 +90,7 @@ class TranslationJob(Base):
     include_explanations: Mapped[bool] = mapped_column(Boolean, default=False)
     summarize: Mapped[bool] = mapped_column(Boolean, default=False)
     custom_instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
+    comic_options: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     context_profile: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     glossary: Mapped[dict | None] = mapped_column(JSON, nullable=True)

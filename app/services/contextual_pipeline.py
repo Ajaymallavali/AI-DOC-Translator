@@ -4,10 +4,13 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 
 from app.core.config import settings
+from app.services.cache_manager import compute_text_sha256, get_cache_manager
 from app.services.languages import (
     detect_language,
     detect_language_from_hints,
@@ -16,11 +19,23 @@ from app.services.languages import (
     resolve_language_code,
 )
 from app.services.llm_client import LLMClient
+from app.services.quality_evaluator import evaluate_translation_quality, find_flagged_segments
+from app.services.translation_memory import PROMPT_VERSIONS, get_tm_store
 from app.services.translator import FreeTranslatorFallback, TranslationService
 
 logger = logging.getLogger(__name__)
 
 ProgressCallback = Callable[[int, str, str], None]
+
+STYLE_GUIDELINES: dict[str, str] = {
+    "natural": "Use natural, idiomatic, fluent phrasing suited for native readers without sounding stiff or literal.",
+    "literal": "Stay structurally close to the source wording and clause order while preserving grammatical correctness.",
+    "professional": "Maintain polished corporate and technical clarity with formal register and crisp terminology.",
+    "academic": "Use scholarly precision, objective academic register, and preserve citations and domain definitions.",
+    "conversational": "Use warm, everyday spoken dialogue cadence and relatable idiomatic phrasing.",
+    "comic_localization": "Keep dialogue punchy, expressive, and compact for speech bubbles; adapt SFX vividly.",
+    "business": "Use concise executive prose keeping KPIs, dates, monetary values, and action items exact.",
+}
 
 GENRE_GUIDELINES = {
     "comic": (
@@ -71,12 +86,39 @@ class ContextualTranslationPipeline:
 
     def _active_engine_name(self) -> str:
         if self.llm.is_configured:
+            if (
+                self.llm.provider != "ollama"
+                and getattr(self.llm, "has_local_qwen", False) is True
+            ):
+                return f"{self.llm.provider} ({self.llm.model}) + qwen ({settings.OLLAMA_MODEL})"
             return f"{self.llm.provider} ({self.llm.model})"
         if self.nllb.is_available:
             return "nllb-200"
         if self.free_translator.is_available:
             return "free-multilingual"
         return "none"
+
+    @staticmethod
+    def _is_qwen_strong_target(target_lang: str) -> bool:
+        """
+        Return True for scripts where local Qwen (e.g. qwen2.5:3b) produces reliable grammar
+        (Latin/European, CJK, Cyrillic, Arabic); keep Indic scripts on Gemini/GoogleTranslator.
+        """
+        resolved = resolve_language_code(target_lang or "")
+        if "_Latn" in resolved:
+            return True
+        return resolved in {
+            "zho_Hans",
+            "zho_Hant",
+            "jpn_Jpan",
+            "kor_Hang",
+            "rus_Cyrl",
+            "ukr_Cyrl",
+            "bul_Cyrl",
+            "srp_Cyrl",
+            "ara_Arab",
+            "pes_Arab",
+        }
 
     def detect_source_language(
         self,
@@ -283,8 +325,16 @@ class ContextualTranslationPipeline:
         progress_cb: ProgressCallback | None = None,
         checkpoint_data: dict[str, Any] | None = None,
         checkpoint_cb: Callable[[dict[str, Any]], None] | None = None,
+        cancel_cb: Callable[[], None] | None = None,
+        user_id: str | None = None,
+        doc_sha256: str | None = None,
+        translation_style: str = "natural",
+        telemetry_cb: Callable[[dict[str, Any]], None] | None = None,
+        use_persistent_cache: bool = True,
     ) -> dict[str, Any]:
         def _notify(pct: int, status: str, step: str) -> None:
+            if cancel_cb:
+                cancel_cb()
             if progress_cb:
                 progress_cb(pct, status, step)
 
@@ -317,11 +367,22 @@ class ContextualTranslationPipeline:
         src_name = get_language_name(resolved_src)
         tgt_name = get_language_name(resolved_tgt)
 
-        # Stage 1: Whole-document context analysis (reuse checkpoint if resuming)
+        style_key = (translation_style or tone or "natural").strip().lower()
+        if style_key not in STYLE_GUIDELINES:
+            style_key = "natural"
+
+        cache_mgr = get_cache_manager() if use_persistent_cache else None
+        tm_store = get_tm_store() if use_persistent_cache else None
+        doc_hash = doc_sha256 or compute_text_sha256(full_text[:20000])
+
+        # Stage 1: Whole-document context analysis (check checkpoint -> Level 5 TerminologyCache -> LLM)
         existing_cp = checkpoint_data or {}
-        if existing_cp.get("context_profile"):
-            context_profile = existing_cp["context_profile"]
-        else:
+        context_profile: dict[str, Any] | None = existing_cp.get("context_profile")
+        if not context_profile and cache_mgr is not None:
+            term_key = cache_mgr.build_terminology_key(doc_hash, resolved_tgt, style_key)
+            context_profile = cache_mgr.get(user_id, "terminology", term_key)
+
+        if not context_profile:
             _notify(20, "analyzing", "Analyzing document context, genre, speakers, and terminology")
             context_profile = self._analyze_document_context(
                 full_text=full_text,
@@ -329,12 +390,36 @@ class ContextualTranslationPipeline:
                 src_name=src_name,
                 tgt_name=tgt_name,
                 requested_genre=document_type,
-                requested_tone=tone,
+                requested_tone=style_key if tone == "auto" else tone,
                 requested_audience=audience,
                 custom_instructions=custom_instructions,
             )
+            if cache_mgr is not None:
+                cache_mgr.set(
+                    user_id,
+                    "terminology",
+                    cache_mgr.build_terminology_key(doc_hash, resolved_tgt, style_key),
+                    context_profile,
+                )
 
-        # Stage 2: Translate & refine segments with incremental checkpointing
+        # Merge user-approved domain glossary terms from Translation Memory
+        context_profile["translation_style"] = style_key
+        if tm_store is not None:
+            user_glossary = tm_store.get_user_glossary(user_id, resolved_src, resolved_tgt)
+            if user_glossary:
+                merged_glossary = dict(context_profile.get("glossary") or {})
+                merged_glossary.update(user_glossary)
+                context_profile["glossary"] = merged_glossary
+
+        # Stage 2: Translate segments with incremental checkpointing, cache + TM hits, and adaptive concurrency
+        batch_meta: dict[str, Any] = {
+            "total_batches": 0,
+            "completed_batches": 0,
+            "failed_batches": [],
+            "cache_hits": 0,
+            "tm_hits": 0,
+            "prompt_version": PROMPT_VERSIONS["contextual_batch"]["version"],
+        }
         translated_segments = self._translate_and_refine_segments(
             segments=segments,
             source_lang=resolved_src,
@@ -350,11 +435,13 @@ class ContextualTranslationPipeline:
                     lambda by_id: checkpoint_cb(
                         {
                             "context_profile": context_profile,
+                            "failed_batches": batch_meta["failed_batches"],
                             "translated_by_id": {
                                 sid: {
                                     "text": val.get("text", ""),
                                     "translated_text": val.get("translated_text", ""),
                                     "explanation": val.get("explanation"),
+                                    "translation_status": val.get("translation_status", "completed"),
                                 }
                                 for sid, val in by_id.items()
                             },
@@ -364,9 +451,48 @@ class ContextualTranslationPipeline:
                 if checkpoint_cb
                 else None
             ),
+            cancel_cb=cancel_cb,
+            user_id=user_id,
+            style_key=style_key,
+            total_pages=page_count,
+            cache_mgr=cache_mgr,
+            tm_store=tm_store,
+            telemetry_cb=telemetry_cb,
+            batch_meta=batch_meta,
         )
 
-        # Stage 3: Optional target-language summary (powered by fail-safe DocumentAIAgent)
+        # Stage 2B: Selective grammar & terminology refinement ONLY on flagged problem segments
+        refined_flagged = self._run_selective_refinement(
+            translated_segments=translated_segments,
+            source_lang=resolved_src,
+            target_lang=resolved_tgt,
+            src_name=src_name,
+            tgt_name=tgt_name,
+            context_profile=context_profile,
+            cancel_cb=cancel_cb,
+            progress_cb=_notify,
+        )
+
+        # Stage 2C: Objective Quality Audit
+        quality_report = evaluate_translation_quality(
+            segments=translated_segments,
+            source_lang=resolved_src,
+            target_lang=resolved_tgt,
+            glossary=context_profile.get("glossary"),
+        )
+        quality_report["selective_refined_count"] = refined_flagged
+
+        # Persist auto-discovered glossary terms back cleanly for user reuse
+        if tm_store is not None and context_profile.get("glossary"):
+            tm_store.upsert_glossary_terms(
+                user_id=user_id,
+                terms=context_profile.get("glossary") or {},
+                source_lang=resolved_src,
+                target_lang=resolved_tgt,
+                domain=str(context_profile.get("genre") or "general"),
+            )
+
+        # Stage 3: Optional target-language summary (ONLY when summarize=True)
         summary = None
         agent_summary = None
         if summarize:
@@ -402,6 +528,13 @@ class ContextualTranslationPipeline:
             s["translated_text"] for s in translated_segments if s.get("translated_text")
         )
 
+        conc_snap = (
+            self.llm.concurrency.snapshot()
+            if hasattr(self.llm, "concurrency")
+            else {}
+        )
+        fb_events = list(getattr(self.llm, "fallback_events", []) or [])
+
         return {
             "source_lang": resolved_src,
             "source_lang_name": src_name,
@@ -413,6 +546,8 @@ class ContextualTranslationPipeline:
             "translated_text": translated_full_text,
             "summary": summary,
             "agent_summary": agent_summary,
+            "quality_report": quality_report,
+            "failed_batches": batch_meta["failed_batches"],
             "usage_stats": {
                 **self.llm.usage.to_dict(),
                 "translation_engine": self._active_engine_name(),
@@ -420,7 +555,16 @@ class ContextualTranslationPipeline:
                 "segments_count": len(translated_segments),
                 "ocr_pages": extracted.get("ocr_pages", []),
                 "extraction_method": extracted.get("method", "unknown"),
-                "warnings": extracted.get("warnings", []),
+                "pipeline_route": extracted.get("pipeline_route", "TEXT_PDF"),
+                "warnings": list(extracted.get("warnings", [])) + list(quality_report.get("warnings", [])),
+                "cache_hits": batch_meta["cache_hits"],
+                "tm_hits": batch_meta["tm_hits"],
+                "failed_batches_count": len(batch_meta["failed_batches"]),
+                "selective_refined_count": refined_flagged,
+                "prompt_version": batch_meta["prompt_version"],
+                "adaptive_concurrency": conc_snap,
+                "fallback_events": fb_events[:25],
+                "quality_report": quality_report,
             },
         }
 
@@ -585,6 +729,14 @@ Document sample:
         progress_cb: Callable[[int, str, str], None],
         initial_results: dict[str, dict[str, Any]] | None = None,
         checkpoint_cb: Callable[[dict[str, dict[str, Any]]], None] | None = None,
+        cancel_cb: Callable[[], None] | None = None,
+        user_id: str | None = None,
+        style_key: str = "natural",
+        total_pages: int = 1,
+        cache_mgr: Any | None = None,
+        tm_store: Any | None = None,
+        telemetry_cb: Callable[[dict[str, Any]], None] | None = None,
+        batch_meta: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         if source_lang == target_lang and not self.llm.is_configured:
             return [
@@ -595,6 +747,7 @@ Document sample:
                     ),
                     "explanation": None,
                     "refinement_applied": False,
+                    "translation_status": "completed",
                 }
                 for seg in segments
             ]
@@ -602,16 +755,27 @@ Document sample:
         translation_memory: dict[str, str] = {}
         explanation_memory: dict[str, str | None] = {}
         results_by_id: dict[str, dict[str, Any]] = {}
+        meta = batch_meta if batch_meta is not None else {
+            "total_batches": 0,
+            "completed_batches": 0,
+            "failed_batches": [],
+            "cache_hits": 0,
+            "tm_hits": 0,
+        }
 
         if initial_results:
             seg_map = {s["segment_id"]: s for s in segments}
             for sid, seg_data in initial_results.items():
+                # Only restore healthy completed segments; failed ones MUST be retried cleanly
+                if seg_data.get("translation_status") == "failed":
+                    continue
                 base_seg = seg_map.get(sid, {})
                 merged = {
                     **base_seg,
                     **seg_data,
                     "segment_id": sid,
                     "refinement_applied": bool(self.llm.is_configured),
+                    "translation_status": "completed",
                 }
                 results_by_id[sid] = merged
                 orig = (merged.get("text") or "").strip()
@@ -620,27 +784,95 @@ Document sample:
                     translation_memory[orig] = t_val
                     explanation_memory[orig] = merged.get("explanation")
 
-        # Use smaller batches for local Ollama models to maximize JSON & grammar reliability
+        # Multi-level persistent TranslationCache + User TM lookup for remaining uncached texts
+        active_model = f"{getattr(self.llm, 'provider', 'none')}:{getattr(self.llm, 'model', 'none')}"
+        unrestored_texts = list(
+            {
+                (s.get("text") or "").strip()
+                for s in segments
+                if s["segment_id"] not in results_by_id and (s.get("text") or "").strip()
+            }
+        )
+        if cache_mgr is not None and unrestored_texts:
+            cached_map = cache_mgr.get_many_translations(
+                user_id=user_id,
+                source_texts=unrestored_texts,
+                source_lang=source_lang,
+                target_lang=target_lang,
+                style=style_key,
+                model=active_model,
+            )
+            for orig, val in cached_map.items():
+                t_txt = (val.get("translated_text") or "").strip()
+                if t_txt:
+                    translation_memory[orig] = t_txt
+                    explanation_memory[orig] = val.get("explanation")
+                    meta["cache_hits"] = int(meta.get("cache_hits", 0)) + 1
+
+        if tm_store is not None and unrestored_texts:
+            missing_for_tm = [t for t in unrestored_texts if t not in translation_memory]
+            if missing_for_tm:
+                tm_map = tm_store.lookup_batch(
+                    user_id=user_id,
+                    texts=missing_for_tm,
+                    source_lang=source_lang,
+                    target_lang=target_lang,
+                    style=style_key,
+                )
+                for orig, val in tm_map.items():
+                    t_txt = (val.get("translated_text") or "").strip()
+                    if t_txt:
+                        translation_memory[orig] = t_txt
+                        meta["tm_hits"] = int(meta.get("tm_hits", 0)) + 1
+
+        # Scale batch size and worker concurrency dynamically by document size:
+        # 500p target <= 3 min, 1000p target ~5 min within provider rate limits.
         is_local_ollama = self.llm.provider == "ollama"
-        batch_chars = min(1600, settings.LLM_BATCH_CHARS) if is_local_ollama else settings.LLM_BATCH_CHARS
-        batch_items = 8 if is_local_ollama else 18
+        total_segs = len(segments)
+        if is_local_ollama:
+            batch_chars = min(1600, settings.LLM_BATCH_CHARS)
+            batch_items = 8
+            worker_count = 1
+        elif not self.llm.is_configured:
+            batch_chars = max(8500, settings.LLM_BATCH_CHARS)
+            batch_items = 45
+            worker_count = 2
+        elif total_segs <= 400:
+            batch_chars = max(8500, settings.LLM_BATCH_CHARS)
+            batch_items = 40
+            worker_count = max(4, min(6, int(getattr(settings, "LLM_CONCURRENCY", 6) or 6)))
+        elif total_segs <= 3000:
+            batch_chars = max(16000, settings.LLM_BATCH_CHARS)
+            batch_items = 100
+            worker_count = max(6, int(getattr(settings, "LLM_CONCURRENCY", 6) or 6))
+        elif total_segs <= 10000:
+            batch_chars = max(21000, settings.LLM_BATCH_CHARS)
+            batch_items = 135
+            worker_count = max(8, int(getattr(settings, "LLM_CONCURRENCY", 6) or 6))
+        else:
+            batch_chars = max(22000, settings.LLM_BATCH_CHARS)
+            batch_items = 140
+            worker_count = max(10, int(getattr(settings, "LLM_CONCURRENCY", 6) or 6))
+
         batches = self._batch_segments(segments, max_chars=batch_chars, max_items=batch_items)
         total_batches = max(1, len(batches))
-        # Throttle checkpoint commits on 1,000-1,500 page documents (~25 checkpoints total max)
+        meta["total_batches"] = total_batches
+        wave_size = worker_count
+        use_dual_qwen = (
+            not is_local_ollama
+            and self.llm.is_configured
+            and getattr(self.llm, "has_local_qwen", False) is True
+            and self._is_qwen_strong_target(target_lang)
+        )
+
         checkpoint_interval = max(1, total_batches // 25)
         last_notified_pct = -1
         previous_tail: list[str] = []
 
+        prepared_tasks: list[tuple[int, list[dict[str, Any]], list[str]]] = []
         for b_idx, batch in enumerate(batches):
-            pct = 25 + int((b_idx / total_batches) * 60)
-            if pct != last_notified_pct:
-                last_notified_pct = pct
-                progress_cb(
-                    pct,
-                    "translating",
-                    f"Translating & refining grammar (batch {b_idx + 1}/{total_batches})",
-                )
-
+            if cancel_cb:
+                cancel_cb()
             uncached = []
             for seg in batch:
                 if seg["segment_id"] in results_by_id:
@@ -652,54 +884,438 @@ Document sample:
                         "translated_text": translation_memory[key],
                         "explanation": explanation_memory.get(key) if include_explanations else None,
                         "refinement_applied": bool(self.llm.is_configured),
+                        "translation_status": "completed",
                     }
                 else:
                     uncached.append(seg)
-
-            if not uncached:
-                continue
-
-            if self.llm.is_configured:
-                translated_batch = self._llm_translate_batch(
-                    batch=uncached,
-                    source_lang=source_lang,
-                    target_lang=target_lang,
-                    src_name=src_name,
-                    tgt_name=tgt_name,
-                    context_profile=context_profile,
-                    previous_tail=previous_tail,
-                    include_explanations=include_explanations,
+            if uncached:
+                prev_tail_hint = (
+                    [s["text"].strip() for s in batches[b_idx - 1][-2:] if s.get("text")]
+                    if b_idx > 0
+                    else list(previous_tail)
                 )
-            else:
-                translated_batch = self._non_llm_translate_batch(
-                    batch=uncached,
-                    source_lang=source_lang,
-                    target_lang=target_lang,
-                    genre=context_profile.get("genre", "general"),
-                    include_explanations=include_explanations,
-                )
+                prepared_tasks.append((b_idx, uncached, prev_tail_hint))
 
-            new_tail: list[str] = []
+        t_translate_start = time.perf_counter()
+
+        def _emit_telemetry(done_batches: int, total_pending_batches: int) -> None:
+            if not telemetry_cb:
+                return
+            elapsed = max(0.05, time.perf_counter() - t_translate_start)
+            done_segs = len(results_by_id)
+            frac = done_segs / max(1, total_segs)
+            est_done_pages = min(total_pages, int(round(frac * total_pages)))
+            pages_per_s = round(est_done_pages / elapsed, 2) if est_done_pages > 0 else 0.0
+            remaining_p = max(0, total_pages - est_done_pages)
+            eta_s = round(remaining_p / pages_per_s, 1) if pages_per_s > 0.01 else None
+            conc_ctrl = getattr(self.llm, "concurrency", None)
+            telemetry_cb(
+                {
+                    "stage": "translating",
+                    "total_pages": total_pages,
+                    "processed_pages": est_done_pages,
+                    "remaining_pages": remaining_p,
+                    "total_batches": total_pending_batches,
+                    "completed_batches": done_batches,
+                    "failed_batches": len(meta["failed_batches"]),
+                    "active_workers": conc_ctrl.current_limit if conc_ctrl is not None else wave_size,
+                    "pages_per_sec": pages_per_s,
+                    "eta_seconds": eta_s,
+                    "cache_hits": meta["cache_hits"],
+                    "tm_hits": meta["tm_hits"],
+                }
+            )
+
+        if not prepared_tasks:
+            progress_cb(85, "translating", "All segments restored from cache & translation memory")
+            _emit_telemetry(total_batches, total_batches)
+            return [results_by_id[s["segment_id"]] for s in segments]
+
+        newly_translated_pairs: list[tuple[str, str]] = []
+        newly_translated_cache: list[tuple[str, dict[str, Any]]] = []
+
+        def _exec_single_task(task: tuple[int, list[dict[str, Any]], list[str]], pref: str):
+            if cancel_cb:
+                cancel_cb()
+            idx_val, segs_val, tail_val = task
+            conc = getattr(self.llm, "concurrency", None)
+            if conc is not None:
+                conc.acquire(cancel_cb=cancel_cb)
+            t_req0 = time.perf_counter()
+            status_code = 200
+            try:
+                if self.llm.is_configured:
+                    res_map = self._llm_translate_batch(
+                        batch=segs_val,
+                        source_lang=source_lang,
+                        target_lang=target_lang,
+                        src_name=src_name,
+                        tgt_name=tgt_name,
+                        context_profile=context_profile,
+                        previous_tail=tail_val,
+                        include_explanations=include_explanations,
+                        preferred_engine=pref,
+                        qwen_eligible=use_dual_qwen,
+                    )
+                else:
+                    res_map = self._non_llm_translate_batch(
+                        batch=segs_val,
+                        source_lang=source_lang,
+                        target_lang=target_lang,
+                        genre=context_profile.get("genre", "general"),
+                        include_explanations=include_explanations,
+                    )
+                return idx_val, segs_val, res_map, None
+            except BaseException as exc:
+                if exc.__class__.__name__ == "JobCancelledError":
+                    raise
+                msg = str(exc)
+                if "429" in msg:
+                    status_code = 429
+                elif "503" in msg or "502" in msg or "500" in msg:
+                    status_code = 503
+                else:
+                    status_code = 500
+                return idx_val, segs_val, {}, msg
+            finally:
+                if conc is not None:
+                    conc.release(latency_s=time.perf_counter() - t_req0, status_code=status_code)
+
+        def _commit_task_result(
+            b_idx: int,
+            uncached: list[dict[str, Any]],
+            translated_batch: dict[str, dict[str, Any]],
+            batch_error: str | None = None,
+        ) -> None:
+            batch_tail: list[str] = []
+            failed_seg_ids: list[str] = []
             for seg in uncached:
-                item = translated_batch.get(seg["segment_id"]) or {}
-                t_text = (item.get("translated_text") or "").strip() or seg["text"]
-                expl = item.get("explanation") if include_explanations else None
+                sid = seg["segment_id"]
+                item = translated_batch.get(sid)
+                t_text = (item.get("translated_text") or "").strip() if isinstance(item, dict) else ""
+                if not t_text:
+                    # Honest partial failure isolation: mark failed instead of disguising source echo as translated
+                    failed_seg_ids.append(sid)
+                    results_by_id[sid] = {
+                        **seg,
+                        "translated_text": seg["text"],
+                        "explanation": None,
+                        "refinement_applied": False,
+                        "translation_status": "failed",
+                        "translation_error": batch_error or "Segment missing in provider response",
+                    }
+                    continue
+                expl = item.get("explanation") if (include_explanations and isinstance(item, dict)) else None
                 seg_key = seg["text"].strip()
-                if len(seg_key) <= 500 and len(translation_memory) < 10_000:
+                if len(seg_key) <= 500 and len(translation_memory) < 20_000:
                     translation_memory[seg_key] = t_text
                     explanation_memory[seg_key] = expl
-                results_by_id[seg["segment_id"]] = {
+                if seg_key:
+                    newly_translated_pairs.append((seg_key, t_text))
+                    newly_translated_cache.append((seg_key, {"translated_text": t_text, "explanation": expl}))
+                results_by_id[sid] = {
                     **seg,
                     "translated_text": t_text,
                     "explanation": expl,
                     "refinement_applied": bool(self.llm.is_configured),
+                    "translation_status": "completed",
                 }
-                new_tail.append(f"{seg['text']} => {t_text}")
-            previous_tail = new_tail[-3:]
-            if checkpoint_cb and ((b_idx + 1) % checkpoint_interval == 0 or (b_idx + 1) == total_batches):
-                checkpoint_cb(results_by_id)
+                batch_tail.append(f"{seg['text']} => {t_text}")
+            if failed_seg_ids:
+                meta["failed_batches"].append(
+                    {
+                        "batch_id": b_idx,
+                        "segment_ids": failed_seg_ids,
+                        "error": (batch_error or "Partial batch miss")[:240],
+                    }
+                )
+            else:
+                meta["completed_batches"] = int(meta.get("completed_batches", 0)) + 1
+            if batch_tail:
+                previous_tail[:] = batch_tail[-3:]
+
+        total_pending = len(prepared_tasks)
+        done_count = 0
+
+        if wave_size == 1 or total_pending == 1:
+            for task in prepared_tasks:
+                b_i, u_segs, res_m, b_err = _exec_single_task(task, "primary")
+                _commit_task_result(b_i, u_segs, res_m, b_err)
+                done_count += 1
+                pct = 25 + int((done_count / total_pending) * 60)
+                if pct != last_notified_pct or done_count == total_pending:
+                    last_notified_pct = pct
+                    progress_cb(
+                        min(85, pct),
+                        "translating",
+                        f"Translating & refining grammar (batch {done_count}/{total_pending})",
+                    )
+                    _emit_telemetry(done_count, total_pending)
+                if checkpoint_cb and (done_count % checkpoint_interval == 0 or done_count == total_pending):
+                    checkpoint_cb(results_by_id)
+        else:
+            import queue as py_queue
+            import threading as py_threading
+
+            first_task = prepared_tasks[0]
+            b0, u0, res0, b0_err = _exec_single_task(first_task, "primary")
+            _commit_task_result(b0, u0, res0, b0_err)
+            done_count = 1
+            progress_cb(
+                25 + int((done_count / total_pending) * 60),
+                "translating",
+                f"Translating & refining grammar (batch 1/{total_pending})",
+            )
+            _emit_telemetry(done_count, total_pending)
+
+            remaining = prepared_tasks[1:]
+            if remaining:
+                qwen_queue: py_queue.Queue = py_queue.Queue()
+                cloud_queue: py_queue.Queue = py_queue.Queue()
+                qwen_candidates = [
+                    t for t in remaining
+                    if len(t[1]) <= 12 and sum(len(s.get("text", "")) for s in t[1]) <= 2400
+                ]
+                qwen_picked_ids: set[int] = set()
+                if use_dual_qwen and len(remaining) >= 3 and qwen_candidates:
+                    pick = min(qwen_candidates, key=lambda t: sum(len(s.get("text", "")) for s in t[1]))
+                    qwen_picked_ids.add(pick[0])
+                    qwen_queue.put(pick)
+
+                for t in remaining:
+                    if t[0] not in qwen_picked_ids:
+                        cloud_queue.put(t)
+
+                state_lock = py_threading.Lock()
+                ckpt_lock = py_threading.Lock()
+                worker_error: list[BaseException] = []
+
+                def _record_and_report(
+                    b_i: int,
+                    u_segs: list[dict[str, Any]],
+                    res_m: dict[str, dict[str, Any]],
+                    b_err: str | None = None,
+                ) -> None:
+                    nonlocal done_count, last_notified_pct
+                    snapshot: dict[str, dict[str, Any]] | None = None
+                    with state_lock:
+                        _commit_task_result(b_i, u_segs, res_m, b_err)
+                        done_count += 1
+                        pct_now = 25 + int((done_count / total_pending) * 60)
+                        should_notify = pct_now != last_notified_pct or done_count == total_pending
+                        if should_notify:
+                            last_notified_pct = pct_now
+                        if (
+                            checkpoint_cb is not None
+                            and done_count < total_pending
+                            and done_count % checkpoint_interval == 0
+                        ):
+                            snapshot = dict(results_by_id)
+                    if should_notify:
+                        progress_cb(
+                            min(85, pct_now),
+                            "translating",
+                            f"Translating & refining grammar (batch {done_count}/{total_pending})",
+                        )
+                        _emit_telemetry(done_count, total_pending)
+                    if snapshot is not None and checkpoint_cb:
+                        with ckpt_lock:
+                            checkpoint_cb(snapshot)
+
+                def _cloud_worker() -> None:
+                    while True:
+                        if cancel_cb:
+                            try:
+                                cancel_cb()
+                            except BaseException as exc:
+                                with state_lock:
+                                    worker_error.append(exc)
+                                return
+                        try:
+                            task_item = cloud_queue.get_nowait()
+                        except py_queue.Empty:
+                            return
+                        try:
+                            b_i, u_segs, res_m, b_err = _exec_single_task(task_item, "primary")
+                            _record_and_report(b_i, u_segs, res_m, b_err)
+                        except BaseException as exc:
+                            with state_lock:
+                                worker_error.append(exc)
+                            return
+
+                def _qwen_worker() -> None:
+                    while True:
+                        try:
+                            task_item = qwen_queue.get_nowait()
+                        except py_queue.Empty:
+                            return
+                        try:
+                            b_i, u_segs, res_m, b_err = _exec_single_task(task_item, "qwen")
+                            if b_err and not res_m:
+                                raise RuntimeError(b_err)
+                            _record_and_report(b_i, u_segs, res_m, b_err)
+                        except BaseException as q_exc:
+                            if q_exc.__class__.__name__ == "JobCancelledError":
+                                with state_lock:
+                                    worker_error.append(q_exc)
+                                return
+                            logger.info("Async Qwen worker falling back to cloud (%s)", q_exc)
+                            if hasattr(self.llm, "record_fallback"):
+                                self.llm.record_fallback(
+                                    f"ollama/{settings.OLLAMA_MODEL}",
+                                    f"{self.llm.provider}/{self.llm.model}",
+                                    str(q_exc),
+                                    affected_batch=task_item[0],
+                                )
+                            try:
+                                b_i, u_segs, res_m, b_err = _exec_single_task(task_item, "primary")
+                                _record_and_report(b_i, u_segs, res_m, b_err)
+                            except BaseException as exc:
+                                with state_lock:
+                                    worker_error.append(exc)
+                                return
+
+                threads: list[py_threading.Thread] = []
+                n_cloud = min(wave_size, max(1, cloud_queue.qsize()))
+                for _ in range(n_cloud):
+                    th = py_threading.Thread(target=_cloud_worker, daemon=True)
+                    th.start()
+                    threads.append(th)
+                if not qwen_queue.empty():
+                    qth = py_threading.Thread(target=_qwen_worker, daemon=True)
+                    qth.start()
+                    threads.append(qth)
+
+                for th in threads:
+                    th.join()
+
+                if worker_error:
+                    raise worker_error[0]
+
+                if checkpoint_cb:
+                    checkpoint_cb(dict(results_by_id))
+
+        # Flush newly translated segments into persistent user-isolated TranslationCache & TM
+        if newly_translated_cache and cache_mgr is not None:
+            cache_mgr.set_many_translations(
+                user_id=user_id,
+                entries=newly_translated_cache,
+                source_lang=source_lang,
+                target_lang=target_lang,
+                style=style_key,
+                model=active_model,
+            )
+        if newly_translated_pairs and tm_store is not None:
+            tm_store.store_batch(
+                user_id=user_id,
+                pairs=newly_translated_pairs,
+                source_lang=source_lang,
+                target_lang=target_lang,
+                style=style_key,
+                model=active_model,
+                approved=False,
+            )
 
         return [results_by_id[s["segment_id"]] for s in segments]
+
+    def _run_selective_refinement(
+        self,
+        translated_segments: list[dict[str, Any]],
+        source_lang: str,
+        target_lang: str,
+        src_name: str,
+        tgt_name: str,
+        context_profile: dict[str, Any],
+        cancel_cb: Callable[[], None] | None = None,
+        progress_cb: Callable[[int, str, str], None] | None = None,
+        max_flagged_to_refine: int = 45,
+    ) -> int:
+        """
+        Stage B Selective Refinement: run targeted LLM grammar, script, and terminology
+        repair ONLY on segments flagged by QA heuristics (zero cost on clean batches).
+        """
+        if not self.llm.is_configured or source_lang == target_lang:
+            return 0
+        flagged = find_flagged_segments(
+            segments=translated_segments,
+            source_lang=source_lang,
+            target_lang=target_lang,
+            glossary=context_profile.get("glossary"),
+        )
+        if not flagged:
+            return 0
+
+        targets = [
+            s for s in flagged
+            if any(
+                not r.startswith("glossary:")
+                for r in (s.get("_flag_reasons") or [])
+            )
+        ][:max_flagged_to_refine]
+        if not targets:
+            # Glossary drift alone without structural/script/echo errors does not warrant extra LLM round-trips
+            return 0
+        if progress_cb:
+            progress_cb(
+                86,
+                "refining",
+                f"Selective quality pass on {len(targets)} flagged segment(s)",
+            )
+        if cancel_cb:
+            cancel_cb()
+
+        by_id = {s["segment_id"]: s for s in translated_segments}
+        glossary_lines = "\n".join(
+            f"- {k} -> {v}" for k, v in list((context_profile.get("glossary") or {}).items())[:20]
+        ) or "- None"
+
+        sub_batches = self._batch_segments(targets, max_chars=9000, max_items=30)
+        refined_count = 0
+
+        def _refine_one(sub: list[dict[str, Any]]) -> int:
+            if cancel_cb:
+                cancel_cb()
+            payload = [
+                {
+                    "segment_id": s["segment_id"],
+                    "source": s.get("text", ""),
+                    "draft": s.get("translated_text", ""),
+                    "issues": s.get("_flag_reasons", []),
+                }
+                for s in sub
+            ]
+            sys_p = (
+                f"You are a senior bilingual editor repairing translation defects from {src_name} into {tgt_name}. "
+                "Fix ONLY the listed issues (untranslated text, wrong script, missing URL/placeholder tokens, or glossary drift) "
+                "while keeping meaning complete and accurate. Return ONLY valid JSON."
+            )
+            usr_p = (
+                f"Glossary:\n{glossary_lines}\n\n"
+                'Return: {"translations": [{"segment_id": "...", "translated_text": "..."}]}\n\n'
+                f"items:\n{json.dumps(payload, ensure_ascii=False)}"
+            )
+            try:
+                parsed = self.llm.complete_json(sys_p, usr_p, max_tokens=2048, temperature=0.1)
+                hits = 0
+                for row in parsed.get("translations", []):
+                    sid = str(row.get("segment_id") or "")
+                    txt = (row.get("translated_text") or "").strip()
+                    if sid in by_id and txt:
+                        by_id[sid]["translated_text"] = txt
+                        by_id[sid]["translation_status"] = "completed"
+                        by_id[sid]["selective_refined"] = True
+                        hits += 1
+                return hits
+            except Exception as exc:
+                logger.debug("Selective Stage B refinement skipped for batch: %s", exc)
+                return 0
+
+        if len(sub_batches) <= 1:
+            refined_count = sum(_refine_one(sub) for sub in sub_batches)
+        else:
+            with ThreadPoolExecutor(max_workers=min(4, len(sub_batches))) as pool:
+                refined_count = sum(pool.map(_refine_one, sub_batches))
+        return refined_count
 
     def _llm_translate_batch(
         self,
@@ -711,6 +1327,8 @@ Document sample:
         context_profile: dict[str, Any],
         previous_tail: list[str],
         include_explanations: bool,
+        preferred_engine: str = "primary",
+        qwen_eligible: bool = False,
     ) -> dict[str, dict[str, Any]]:
         genre = context_profile.get("genre", "general")
         genre_rule = GENRE_GUIDELINES.get(genre, GENRE_GUIDELINES["general"])
@@ -730,12 +1348,10 @@ Document sample:
         items_payload = [
             {
                 "segment_id": s["segment_id"],
-                "page": s.get("page_number", 1),
-                "order": idx + 1,
-                "kind": s.get("kind", "paragraph"),
+                **({"kind": s.get("kind")} if s.get("kind") == "sfx" else {}),
                 "text": s["text"],
             }
-            for idx, s in enumerate(batch)
+            for s in batch
         ]
 
         system_prompt = (
@@ -755,11 +1371,14 @@ Document sample:
             else ""
         )
 
+        expl_schema = ', "explanation": "..."' if include_explanations else ""
+        style_key = str(context_profile.get("translation_style") or context_profile.get("tone_and_style") or "natural").strip().lower()
+        style_rule = STYLE_GUIDELINES.get(style_key, STYLE_GUIDELINES["natural"])
         user_prompt = f"""Document Context:
 - Genre: {genre} ({genre_rule})
 - Subject: {context_profile.get("subject_summary", "")}
 - Audience: {context_profile.get("target_audience", "general")}
-- Tone & Style: {context_profile.get("tone_and_style", "natural")}
+- Tone & Style: {style_key} ({style_rule})
 - Guidelines: {context_profile.get("translation_guidelines", "")}{custom_block}
 - Characters / Entities (keep consistent): {entities}
 - Glossary:
@@ -771,10 +1390,10 @@ Immediately preceding translated lines (for continuity):
 Translate and grammar-refine every item in `segments` below into natural {tgt_name}.
 {explanation_instruction}
 
-Return a JSON object:
+Return a compact JSON object (omit null explanation fields unless requested):
 {{
   "translations": [
-    {{"segment_id": "...", "translated_text": "...", "explanation": null}}
+    {{"segment_id": "...", "translated_text": "..."{expl_schema}}}
   ]
 }}
 
@@ -782,7 +1401,38 @@ segments:
 {json.dumps(items_payload, ensure_ascii=False)}"""
 
         try:
-            parsed = self.llm.complete_json(system_prompt, user_prompt, temperature=0.2)
+            parsed: dict[str, Any]
+            if preferred_engine == "qwen" and callable(getattr(self.llm, "complete_json_via_qwen", None)):
+                try:
+                    parsed = self.llm.complete_json_via_qwen(
+                        system_prompt, user_prompt, max_tokens=2048, temperature=0.2
+                    )
+                except Exception as q_exc:
+                    logger.info("Qwen split worker fallback to primary LLM: %s", q_exc)
+                    parsed = self.llm.complete_json(
+                        system_prompt,
+                        user_prompt,
+                        max_tokens=8192 if self.llm.provider == "gemini" else 2048,
+                        temperature=0.2,
+                    )
+            elif (
+                self.llm.provider == "gemini"
+                and getattr(self.llm, "gemini_ready", True) is False
+                and qwen_eligible
+                and callable(getattr(self.llm, "complete_json_via_qwen", None))
+                and len(batch) <= 12
+            ):
+                parsed = self.llm.complete_json_via_qwen(
+                    system_prompt, user_prompt, max_tokens=2048, temperature=0.2
+                )
+            else:
+                if self.llm.provider == "gemini":
+                    parsed = self.llm.complete_json(
+                        system_prompt, user_prompt, max_tokens=8192, temperature=0.2
+                    )
+                else:
+                    parsed = self.llm.complete_json(system_prompt, user_prompt, temperature=0.2)
+
             seg_by_id = {s["segment_id"]: s for s in batch}
             out: dict[str, dict[str, Any]] = {}
             for row in parsed.get("translations", []):
@@ -793,7 +1443,7 @@ segments:
                 orig_val = (seg_by_id[sid].get("text") or "").strip()
                 if source_lang != target_lang:
                     # Guard against empty output, verbatim untranslated echo (including short non-Latin bubbles/SFX),
-                    # AI refusals, or unintended source-script / CJK character leakage.
+                    # AI refusals, or unintended source-script / CJK / wrong-script leakage.
                     has_non_ascii_word = any(ord(c) >= 0x0250 for c in orig_val)
                     if not t_val or (t_val == orig_val and (len(orig_val) >= 20 or (has_non_ascii_word and len(orig_val) >= 2))):
                         continue
@@ -805,7 +1455,6 @@ segments:
                         if any((0x3040 <= ord(c) <= 0x30FF) or (0x4E00 <= ord(c) <= 0x9FFF) for c in t_val):
                             continue
                     if "_Latn" in tgt_resolved:
-                        # Latin target (e.g. English/Spanish) must not retain non-Latin script characters
                         if any(0x0370 <= ord(c) <= 0x1FFF or 0xAC00 <= ord(c) <= 0xD7AF for c in t_val):
                             continue
                 out[sid] = {
@@ -824,6 +1473,44 @@ segments:
                     logger.warning("Hybrid fallback for missing/echoed segments failed: %s", fb_exc)
             return out
         except Exception as exc:
+            if (
+                qwen_eligible
+                and preferred_engine == "primary"
+                and callable(getattr(self.llm, "complete_json_via_qwen", None))
+            ):
+                try:
+                    out_q: dict[str, dict[str, Any]] = {}
+                    for sub in self._batch_segments(batch, max_chars=1800, max_items=8):
+                        sub_payload = [
+                            {
+                                "segment_id": s["segment_id"],
+                                "page": s.get("page_number", 1),
+                                "order": i + 1,
+                                "kind": s.get("kind", "paragraph"),
+                                "text": s["text"],
+                            }
+                            for i, s in enumerate(sub)
+                        ]
+                        sub_prompt = user_prompt[: user_prompt.find("segments:\n") + len("segments:\n")] + json.dumps(sub_payload, ensure_ascii=False)
+                        q_parsed = self.llm.complete_json_via_qwen(
+                            system_prompt, sub_prompt, max_tokens=2048, temperature=0.2
+                        )
+                        for row in q_parsed.get("translations", []):
+                            sid = str(row.get("segment_id") or "")
+                            t_val = (row.get("translated_text") or "").strip()
+                            if sid and t_val:
+                                out_q[sid] = {"translated_text": t_val, "explanation": row.get("explanation")}
+                    rem = [s for s in batch if s["segment_id"] not in out_q]
+                    if rem:
+                        out_q.update(
+                            self._non_llm_translate_batch(
+                                rem, source_lang, target_lang, genre, include_explanations
+                            )
+                        )
+                    if out_q:
+                        return out_q
+                except Exception as q_fb_exc:
+                    logger.info("Qwen failover unavailable (%s); using zero-key fallback.", q_fb_exc)
             logger.warning("LLM batch translation failed, trying fallback: %s", exc)
             return self._non_llm_translate_batch(
                 batch, source_lang, target_lang, genre, include_explanations
@@ -948,12 +1635,19 @@ segments:
     def _batch_segments(
         segments: list[dict[str, Any]], max_chars: int = 3200, max_items: int = 18
     ) -> list[list[dict[str, Any]]]:
+        """Group segments cleanly into bounded batches while preferring section/heading boundaries."""
         batches: list[list[dict[str, Any]]] = []
         current: list[dict[str, Any]] = []
         current_chars = 0
+        boundary_floor = int(max_chars * 0.65)
         for seg in segments:
             seg_len = len(seg.get("text", ""))
-            if current and (current_chars + seg_len > max_chars or len(current) >= max_items):
+            hit_heading_boundary = bool(seg.get("is_heading")) and current_chars >= boundary_floor
+            if current and (
+                current_chars + seg_len > max_chars
+                or len(current) >= max_items
+                or hit_heading_boundary
+            ):
                 batches.append(current)
                 current = []
                 current_chars = 0

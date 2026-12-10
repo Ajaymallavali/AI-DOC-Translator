@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 import time
 from typing import List
 
@@ -11,6 +12,11 @@ from app.services.languages import detect_language as script_detect_language
 from app.services.languages import nllb_to_iso, resolve_language_code
 
 logger = logging.getLogger(__name__)
+
+_FREE_RATE_LOCK = threading.Lock()
+_GOOGLE_LAST_CALL_TS = 0.0
+_GOOGLE_COOLDOWN_UNTIL = 0.0
+_MYMEMORY_COOLDOWN_UNTIL = 0.0
 
 _NLLB_TO_MYMEMORY = {
     "eng_Latn": "en-GB",
@@ -91,6 +97,7 @@ class FreeTranslatorFallback:
     def translate_batch(
         self, texts: list[str], source_lang: str, target_lang: str
     ) -> list[str]:
+        global _GOOGLE_LAST_CALL_TS, _GOOGLE_COOLDOWN_UNTIL, _MYMEMORY_COOLDOWN_UNTIL
         from deep_translator import GoogleTranslator, MyMemoryTranslator
 
         resolved_src = resolve_language_code(source_lang)
@@ -100,54 +107,131 @@ class FreeTranslatorFallback:
         if src_iso == tgt_iso:
             return texts
 
-        # 1. Try single-request delimited batch via GoogleTranslator (minimizes HTTP calls)
-        delim = "\n[[[AIDOC_SEG]]]\n"
+        # 1. Sub-batch through GoogleTranslator (handles batches > 3500 chars via <= 3600-char slices + polite pacing)
+        out = list(texts)
         non_empty_indices = [i for i, t in enumerate(texts) if (t or "").strip()]
-        if non_empty_indices:
-            joined = delim.join(texts[i].strip() for i in non_empty_indices)
-            if len(joined) <= 3500:
+        if not non_empty_indices:
+            return out
+
+        delim = "\n§§§\n"
+        now = time.monotonic()
+        if now >= _GOOGLE_COOLDOWN_UNTIL:
+            sub_groups: list[list[int]] = []
+            cur_group: list[int] = []
+            cur_chars = 0
+            for idx in non_empty_indices:
+                seg_len = len(texts[idx].strip())
+                if cur_group and (cur_chars + seg_len + len(delim) > 3600 or len(cur_group) >= 25):
+                    sub_groups.append(cur_group)
+                    cur_group = [idx]
+                    cur_chars = seg_len
+                else:
+                    cur_group.append(idx)
+                    cur_chars += seg_len + (len(delim) if len(cur_group) > 1 else 0)
+            if cur_group:
+                sub_groups.append(cur_group)
+
+            all_google_ok = True
+
+            def _translate_google_group(group_indices: list[int], depth: int = 0) -> bool:
+                global _GOOGLE_LAST_CALL_TS, _GOOGLE_COOLDOWN_UNTIL
+                if not group_indices:
+                    return True
+                with _FREE_RATE_LOCK:
+                    if time.monotonic() < _GOOGLE_COOLDOWN_UNTIL:
+                        return False
+                    wait_s = 0.08 - (time.monotonic() - _GOOGLE_LAST_CALL_TS)
+                    if wait_s > 0:
+                        time.sleep(wait_s)
+                    _GOOGLE_LAST_CALL_TS = time.monotonic()
+
+                joined = delim.join(texts[i].strip() for i in group_indices)
                 try:
                     translator = GoogleTranslator(source=src_iso, target=tgt_iso)
-                    translated_joined = translator.translate(joined) or ""
-                    parts = re.split(r"\s*\[\[\[\s*AIDOC_SEG\s*\]\]\]\s*", translated_joined)
-                    if len(parts) == len(non_empty_indices):
-                        out = list(texts)
-                        for idx, part in zip(non_empty_indices, parts):
-                            out[idx] = part.strip() or texts[idx]
-                        return out
+                    if len(joined) <= 4500:
+                        translated_joined = translator.translate(joined) or ""
+                        parts = [p.strip() for p in re.split(r"\s*§§§\s*", translated_joined)]
+                        if len(parts) == len(group_indices):
+                            for idx, part in zip(group_indices, parts):
+                                out[idx] = part or texts[idx]
+                            return True
+                    # Delimiter count differed: split recursively instead of slow 1-by-1 HTTP loops
+                    if len(group_indices) > 1 and depth < 3:
+                        mid = len(group_indices) // 2
+                        return _translate_google_group(group_indices[:mid], depth + 1) and _translate_google_group(group_indices[mid:], depth + 1)
+                    single_idx = group_indices[0]
+                    res_single = translator.translate(texts[single_idx].strip()[:4500]) or ""
+                    out[single_idx] = res_single.strip() or texts[single_idx]
+                    return True
                 except Exception as exc:
-                    logger.info("GoogleTranslator batch unavailable (%s); falling back to MyMemory.", exc)
+                    msg = str(exc).lower()
+                    if "too many requests" in msg or "429" in msg:
+                        with _FREE_RATE_LOCK:
+                            _GOOGLE_COOLDOWN_UNTIL = time.monotonic() + 20.0
+                        logger.warning("GoogleTranslator hit rate limit; cooling down 20s.")
+                    else:
+                        logger.info("GoogleTranslator sub-batch unavailable (%s).", exc)
+                    return False
 
-        # 2. Fallback to MyMemoryTranslator per segment (reliable, zero-key)
+            if len(sub_groups) == 1:
+                all_google_ok = _translate_google_group(sub_groups[0])
+            else:
+                from concurrent.futures import ThreadPoolExecutor
+
+                with ThreadPoolExecutor(max_workers=min(4, len(sub_groups))) as pool:
+                    all_google_ok = all(pool.map(_translate_google_group, sub_groups))
+
+            if all_google_ok:
+                return out
+
+        # 2. Fallback to MyMemoryTranslator only for compact missing slices (never stall large docs)
+        if time.monotonic() < _MYMEMORY_COOLDOWN_UNTIL or len(non_empty_indices) > 20:
+            return out
+
         src_mm = _NLLB_TO_MYMEMORY.get(resolved_src, src_iso)
         tgt_mm = _NLLB_TO_MYMEMORY.get(resolved_tgt, tgt_iso)
         try:
             mm = MyMemoryTranslator(source=src_mm, target=tgt_mm)
         except Exception as exc:
-            logger.warning("MyMemoryTranslator unsupported for %s -> %s (%s); trying per-segment GoogleTranslator.", src_mm, tgt_mm, exc)
-            try:
-                gt = GoogleTranslator(source=src_iso, target=tgt_iso)
-                return [
-                    self._translate_chunk_with_retry(gt, (t or "").strip()) if (t or "").strip() else ""
-                    for t in texts
-                ]
-            except Exception as gt_exc:
-                logger.warning("Per-segment GoogleTranslator unavailable (%s).", gt_exc)
-                return texts
+            logger.warning("MyMemoryTranslator unsupported for %s -> %s (%s).", src_mm, tgt_mm, exc)
+            return out
 
-        results: list[str] = []
-        for text in texts:
-            cleaned = (text or "").strip()
-            if not cleaned:
-                results.append("")
+        for idx in non_empty_indices[:15]:
+            if out[idx] != texts[idx]:
                 continue
+            if time.monotonic() < _MYMEMORY_COOLDOWN_UNTIL:
+                break
+            cleaned = (texts[idx] or "").strip()
             chunks = self._split_for_mymemory(cleaned, max_chars=450)
             translated_chunks: list[str] = []
             for chunk in chunks:
-                translated_chunks.append(self._translate_chunk_with_retry(mm, chunk))
-                time.sleep(0.1)
-            results.append(" ".join(translated_chunks))
-        return results
+                res_chunk, rate_limited = self._translate_chunk_with_retry_guarded(mm, chunk)
+                translated_chunks.append(res_chunk)
+                if rate_limited:
+                    with _FREE_RATE_LOCK:
+                        _MYMEMORY_COOLDOWN_UNTIL = time.monotonic() + 45.0
+                    break
+            joined_mm = " ".join(translated_chunks).strip()
+            if joined_mm:
+                out[idx] = joined_mm
+        return out
+
+    @staticmethod
+    def _translate_chunk_with_retry_guarded(translator, chunk: str) -> tuple[str, bool]:
+        for attempt in range(2):
+            try:
+                res = translator.translate(chunk)
+                if res:
+                    return res, False
+            except Exception as exc:
+                msg = str(exc).lower()
+                if "too many requests" in msg or "429" in msg:
+                    logger.warning("MyMemory rate limit reached; cooling down to avoid stalls.")
+                    return chunk, True
+                logger.warning("MyMemory translation attempt %s failed: %s", attempt + 1, exc)
+                if attempt == 0:
+                    time.sleep(0.4)
+        return chunk, False
 
     @staticmethod
     def _split_for_mymemory(text: str, max_chars: int = 450) -> list[str]:

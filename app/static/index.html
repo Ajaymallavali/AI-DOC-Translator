@@ -123,6 +123,14 @@
     }
     .login-head { text-align: center; margin-bottom: 18px; }
     .login-head .brand-mark { margin: 0 auto 12px; width: 46px; height: 46px; font-size: 1.1rem; }
+    .password-wrap { position: relative; }
+    .password-wrap input { padding-right: 44px; }
+    .password-toggle {
+      position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
+      background: transparent; border: none; color: var(--muted);
+      padding: 5px 7px; font-size: 0.76rem; font-weight: 600; cursor: pointer;
+    }
+    .password-toggle:hover { color: var(--text); }
     .auth-divider {
       display: flex; align-items: center; gap: 12px;
       margin: 16px 0 12px; color: var(--muted);
@@ -378,7 +386,7 @@
       color: var(--muted); margin: 12px 0 5px;
     }
 
-    input[type="text"], input[type="password"], input[type="email"], input[type="search"], select, textarea {
+    input[type="text"], input[type="password"], input[type="email"], input[type="search"], input[type="number"], select, textarea {
       width: 100%; padding: 9px 12px; border-radius: 10px;
       border: 1px solid var(--border); background: #09090b;
       color: var(--text); font-size: 0.9rem; outline: none; font-family: inherit;
@@ -550,6 +558,51 @@
       margin-bottom: 10px;
     }
 
+    /* Comic & Manga Visual Studio */
+    .comic-studio-card {
+      margin-top: 16px; margin-bottom: 18px; padding: 16px; border-radius: 14px;
+      background: #101014; border: 1px solid #2e2e36;
+    }
+    .comic-toolbar {
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
+      margin-bottom: 12px;
+    }
+    .comic-viewer-grid {
+      display: grid; gap: 12px; align-items: start; overflow: auto; max-height: 740px;
+      padding: 6px; border-radius: 10px; background: #09090b; border: 1px solid var(--border);
+    }
+    .comic-viewer-grid.split-3 { grid-template-columns: repeat(3, minmax(220px, 1fr)); }
+    .comic-viewer-grid.single-1 { grid-template-columns: 1fr; }
+    @media (max-width: 980px) { .comic-viewer-grid.split-3 { grid-template-columns: 1fr; } }
+    .comic-layer-card {
+      background: #141418; border: 1px solid var(--border); border-radius: 10px; padding: 8px;
+    }
+    .comic-layer-title {
+      font-size: 0.76rem; color: var(--muted); font-weight: 600; margin-bottom: 6px;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .comic-img-stage {
+      position: relative; display: inline-block; width: 100%; overflow: hidden; border-radius: 6px;
+    }
+    .comic-img-stage img { display: block; width: 100%; height: auto; transform-origin: top left; }
+    .comic-region-hotspot {
+      position: absolute; border: 1.5px solid rgba(34, 197, 94, 0.75);
+      background: rgba(34, 197, 94, 0.08); cursor: pointer; transition: 0.15s;
+    }
+    .comic-region-hotspot.flagged { border-color: rgba(245, 158, 11, 0.9); background: rgba(245, 158, 11, 0.14); }
+    .comic-region-hotspot.selected { border-color: #ffffff; background: rgba(255, 255, 255, 0.18); box-shadow: 0 0 0 2px #09090b; }
+    .comic-inspector-split {
+      display: grid; grid-template-columns: 1.45fr 1fr; gap: 14px; margin-top: 12px;
+    }
+    @media (max-width: 960px) { .comic-inspector-split { grid-template-columns: 1fr; } }
+    .comic-region-list { max-height: 460px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+    .comic-region-row {
+      padding: 10px; border-radius: 10px; border: 1px solid var(--border); background: #141418;
+      cursor: pointer; font-size: 0.82rem;
+    }
+    .comic-region-row.selected { border-color: #fafafa; background: #1c1c22; }
+    .comic-region-row.flagged { border-left: 3px solid #f59e0b; }
+
     .toast-stack {
       position: fixed; bottom: 94px; right: 24px; z-index: 9999;
       display: flex; flex-direction: column; gap: 8px; max-width: 340px;
@@ -677,14 +730,14 @@
       </div>
       <div id="loginForm">
         <label for="usernameInput" style="margin-top:0;">Username</label>
-        <input type="text" id="usernameInput" placeholder="Username" value="admin" onkeydown="if(event.key==='Enter') login()" />
+        <input type="text" id="usernameInput" placeholder="Enter your username" autocomplete="username" onkeydown="if(event.key==='Enter') login()" />
         <label for="passwordInput">Password</label>
-        <input type="password" id="passwordInput" placeholder="Password" value="admin" onkeydown="if(event.key==='Enter') login()" />
-        <button type="button" class="btn-primary" onclick="login()">Sign In to Workspace</button>
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px;">
-          <button type="button" class="btn-secondary" style="font-size:0.82rem; padding:9px;" onclick="registerUser()">Create Account</button>
-          <button type="button" class="btn-secondary" style="font-size:0.82rem; padding:9px;" onclick="fillDemoCreds()">Fill Demo (admin)</button>
+        <div class="password-wrap">
+          <input type="password" id="passwordInput" placeholder="Enter your password" autocomplete="current-password" onkeydown="if(event.key==='Enter') login()" />
+          <button type="button" class="password-toggle" id="passwordToggleBtn" onclick="togglePasswordVisibility()" aria-label="Show or hide password">Show</button>
         </div>
+        <button type="button" class="btn-primary" onclick="login()">Sign In to Workspace</button>
+        <button type="button" class="btn-secondary" style="width:100%; margin-top:8px; font-size:0.86rem; padding:10px 14px;" onclick="registerUser()">Create New Account</button>
         <div class="auth-divider"><span>or</span></div>
         <div id="googleAuthSection">
           <div id="googleGsiWrap" class="google-gsi-wrap hidden"></div>
@@ -863,21 +916,83 @@
                     </div>
                   </div>
 
-                  <div class="row">
-                    <div>
-                      <label for="outputMode">Output Layout</label>
-                      <select id="outputMode">
-                        <option value="both">Preserve Layout + Notes</option>
-                        <option value="preserve_layout">Preserve Original Layout</option>
-                        <option value="clean">Clean Formatted Document</option>
-                      </select>
+                    <div class="row">
+                      <div>
+                        <label for="outputMode">Output Layout</label>
+                        <select id="outputMode">
+                          <option value="both">Preserve Layout + Notes</option>
+                          <option value="preserve_layout">Preserve Original Layout</option>
+                          <option value="clean">Clean Formatted Document</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label for="audienceInput">Target Audience</label>
+                        <input type="text" id="audienceInput" value="general" placeholder="e.g., general, young adults" />
+                      </div>
                     </div>
-                    <div>
-                      <label for="audienceInput">Target Audience</label>
-                      <input type="text" id="audienceInput" value="general" placeholder="e.g., general, young adults" />
+
+                    <div class="context-box" style="margin-top:12px; margin-bottom:0; padding:11px 12px; background:#141418; border-color:#2e2e34;">
+                      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+                        <span style="font-size:0.82rem; font-weight:600;">Comic, Manga &amp; OCR Studio Options</span>
+                        <span class="chip" id="docClassBadge">Mode: Auto Detect</span>
+                      </div>
+                      <div class="row">
+                        <div>
+                          <label for="documentModeSelect" style="margin-top:4px;">Document Mode</label>
+                          <select id="documentModeSelect" onchange="onDocumentModeChange()">
+                            <option value="auto">Auto Detect (Recommended)</option>
+                            <option value="standard">Standard Document</option>
+                            <option value="comic">Comic / Manga</option>
+                            <option value="illustrated">Illustrated Book</option>
+                            <option value="scanned">Scanned Document</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label for="readingDirSelect" style="margin-top:4px;">Reading Direction</label>
+                          <select id="readingDirSelect">
+                            <option value="auto">Auto Detect</option>
+                            <option value="rtl">Right to Left (Manga)</option>
+                            <option value="ltr">Left to Right (Comic)</option>
+                          </select>
+                        </div>
+                      </div>
+                      <div class="row">
+                        <div>
+                          <label for="ocrModeSelect">OCR Mode</label>
+                          <select id="ocrModeSelect">
+                            <option value="auto">Automatic OCR</option>
+                            <option value="high_accuracy">High Accuracy OCR</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label for="translationStyleSelect">Translation Style</label>
+                          <select id="translationStyleSelect">
+                            <option value="natural">Natural (Balanced Idiomatic)</option>
+                            <option value="literal">Literal (Strict Fidelity)</option>
+                            <option value="professional">Professional (Formal Clarity)</option>
+                            <option value="academic">Academic (Scholarly Precision)</option>
+                            <option value="conversational">Conversational (Spoken Flow)</option>
+                            <option value="comic_localization">Comic Localization (Bubbles &amp; SFX)</option>
+                            <option value="business">Business (Executive &amp; KPI)</option>
+                          </select>
+                        </div>
+                      </div>
+                      <div class="row" style="align-items:end;">
+                        <div>
+                          <label for="sfxModeSelect">SFX Handling</label>
+                          <select id="sfxModeSelect">
+                            <option value="replace">Replace SFX</option>
+                            <option value="preserve_annotate">Preserve Original + Annotation</option>
+                            <option value="meaning_only">Translate Meaning Only</option>
+                          </select>
+                        </div>
+                        <label class="checkbox-row" style="margin:0 0 8px 0;">
+                          <input type="checkbox" id="preserveNamesToggle" checked />
+                          <span style="font-size:0.81rem;">Preserve Character Names</span>
+                        </label>
+                      </div>
                     </div>
                   </div>
-                </div>
 
                 <!-- Custom Instructions & Launch Column -->
                 <div class="studio-pane" style="display:flex; flex-direction:column; justify-content:space-between;">
@@ -956,6 +1071,8 @@
           <span class="chip" id="execFileBadge">Document</span>
           <span class="chip" id="execLangBadge">Auto &rarr; Target</span>
           <span class="chip" id="execElapsedChip">Elapsed: 0s</span>
+          <span class="chip hidden" id="execThroughputChip">Pages: -- · -- p/s</span>
+          <span class="chip hidden" id="execBatchesChip">Batches: --</span>
         </div>
 
         <div id="progressArea" style="text-align:left; margin-top:10px;">
@@ -993,6 +1110,7 @@
         </div>
 
         <div style="margin-top:22px; display:flex; justify-content:center; gap:10px; flex-wrap:wrap;">
+          <button type="button" class="btn-secondary" id="stopExecBtn" onclick="stopActiveJob()" style="border-color:rgba(239,68,68,0.45); color:#fecaca; background:rgba(239,68,68,0.1);">■ Stop Translation</button>
           <button type="button" class="btn-secondary" onclick="switchStudioView('configure')">← Back to Workspace (Run in Background)</button>
         </div>
       </section>
@@ -1031,9 +1149,100 @@
               <span>Download Translated PDF</span>
             </button>
             <button type="button" class="btn-secondary" onclick="previewOutput('pdf')">Open PDF in New Tab ↗</button>
+            <button type="button" class="btn-secondary hidden" id="dlComicAnnotatedBtn" onclick="downloadComicVariant('annotated')">Annotated Comic PDF</button>
+            <button type="button" class="btn-secondary hidden" id="dlComicTranscriptBtn" onclick="downloadComicVariant('transcript')">Transcript PDF</button>
             <button type="button" class="btn-secondary" onclick="downloadOutput('docx')">Download DOCX</button>
             <button type="button" class="btn-secondary" onclick="downloadOutput('txt')">Download TXT</button>
             <button type="button" class="btn-secondary" onclick="copyTranslatedText()">Copy Text</button>
+            <button type="button" class="btn-secondary" onclick="openPostTranslationChat()">💬 Ask AI About Translation</button>
+          </div>
+
+          <div class="comic-studio-card hidden" id="comicStudioCard">
+            <div class="comic-toolbar">
+              <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                <strong style="font-size:0.95rem;">Comic Page Visual Comparison &amp; Region Editor</strong>
+                <span class="chip" id="comicDirChip">RTL</span>
+                <span class="chip" id="comicQualityChip">0 Flagged</span>
+              </div>
+              <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                <button type="button" class="mini-chip active" id="viewModeSplitBtn" onclick="setComicCompareMode('split')">Original | OCR | Translated</button>
+                <button type="button" class="mini-chip" id="viewModeSingleBtn" onclick="setComicCompareMode('translated')">Translated Only</button>
+                <button type="button" class="mini-chip" onclick="zoomComic(-0.2)">− Zoom</button>
+                <span class="chip" id="comicZoomLabel">100%</span>
+                <button type="button" class="mini-chip" onclick="zoomComic(0.2)">+ Zoom</button>
+              </div>
+            </div>
+
+            <div class="comic-toolbar">
+              <div style="display:flex; gap:8px; align-items:center;">
+                <button type="button" class="btn-secondary" style="padding:5px 10px; font-size:0.8rem;" onclick="changeComicPage(-1)">← Prev Page</button>
+                <span class="chip" id="comicPageIndicator">Page 1 / 1</span>
+                <button type="button" class="btn-secondary" style="padding:5px 10px; font-size:0.8rem;" onclick="changeComicPage(1)">Next Page →</button>
+              </div>
+              <div class="muted" id="comicQaSummaryText" style="font-size:0.78rem;">Select any highlighted bubble to edit OCR, translation, or reading order.</div>
+            </div>
+
+            <div class="comic-viewer-grid split-3" id="comicViewerGrid">
+              <div class="comic-layer-card" id="comicColOrig">
+                <div class="comic-layer-title"><span>Original Page</span></div>
+                <div class="comic-img-stage"><img id="comicImgOrig" alt="Original comic page" /></div>
+              </div>
+              <div class="comic-layer-card" id="comicColOcr">
+                <div class="comic-layer-title"><span>OCR Detection &amp; Reading Order</span><span id="comicPanelCountBadge">0 panels</span></div>
+                <div class="comic-img-stage" id="comicOcrStage">
+                  <img id="comicImgOverlay" alt="OCR detection overlay" />
+                  <div id="comicHotspotsLayer"></div>
+                </div>
+              </div>
+              <div class="comic-layer-card" id="comicColTrans">
+                <div class="comic-layer-title"><span>Reconstructed Translated Page</span></div>
+                <div class="comic-img-stage"><img id="comicImgTrans" alt="Translated comic page" /></div>
+              </div>
+            </div>
+
+            <div class="comic-inspector-split">
+              <div>
+                <div style="font-size:0.82rem; font-weight:600; margin-bottom:6px;">Detected Regions on Current Page (Click to Edit)</div>
+                <div class="comic-region-list" id="comicRegionList"></div>
+              </div>
+              <div class="context-box" style="margin:0; background:#141418;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                  <strong style="font-size:0.86rem;">Selected Region Editor</strong>
+                  <span class="chip" id="editRegionBadge">None selected</span>
+                </div>
+                <div id="comicRegionEditorFields" class="hidden">
+                  <div class="row">
+                    <div>
+                      <label for="editRegionType" style="margin-top:4px;">Region Type</label>
+                      <select id="editRegionType">
+                        <option value="speech_bubble">Speech Bubble</option>
+                        <option value="dialogue_box">Dialogue Box</option>
+                        <option value="narration_box">Narration Box</option>
+                        <option value="sfx">Sound Effect (SFX)</option>
+                        <option value="background_text">Background Text</option>
+                        <option value="caption">Caption</option>
+                        <option value="annotation">Annotation</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label for="editReadingOrder" style="margin-top:4px;">Reading Order</label>
+                      <input type="number" id="editReadingOrder" min="1" max="500" />
+                    </div>
+                  </div>
+                  <label for="editOriginalText">OCR Original Text</label>
+                  <textarea id="editOriginalText" style="min-height:54px;"></textarea>
+                  <label for="editTranslatedText">Translated Text</label>
+                  <textarea id="editTranslatedText" style="min-height:60px;"></textarea>
+                  <div id="editRegionReasons" class="muted" style="font-size:0.76rem; margin-top:6px;"></div>
+                  <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:10px;">
+                    <button type="button" class="btn-primary" style="width:auto; margin:0; padding:7px 12px; font-size:0.8rem;" onclick="saveComicRegionEdit(true)">Save &amp; Approve</button>
+                    <button type="button" class="btn-secondary" style="padding:7px 10px; font-size:0.78rem;" onclick="retryComicRegionOcr()">Retry OCR Crop</button>
+                    <button type="button" class="btn-secondary" style="padding:7px 10px; font-size:0.78rem;" onclick="retryComicRegionTranslate()">Retry Translation</button>
+                  </div>
+                </div>
+                <div id="comicRegionEditorEmpty" class="muted" style="font-size:0.8rem;">Click any region in the list or on the OCR detection preview to inspect confidence, fix text, or re-run OCR.</div>
+              </div>
+            </div>
           </div>
 
           <div class="result-insights-grid" id="insightsGrid">
@@ -1129,6 +1338,10 @@
   <script>
     const API = '/api/v1';
     let token = localStorage.getItem('aidoc_token') || '';
+    let refreshToken = localStorage.getItem('aidoc_refresh_token') || '';
+    let refreshInFlight = null;
+    let sessionRefreshTimer = null;
+    let sessionExpiryNotified = false;
     let selectedFile = null;
     let reusedFileId = null;
     let allLanguages = [];
@@ -1168,12 +1381,120 @@
       }, 3200);
     }
 
+    function setAuthSession(accessToken, nextRefreshToken = null) {
+      token = accessToken || '';
+      if (token) {
+        localStorage.setItem('aidoc_token', token);
+        sessionExpiryNotified = false;
+      } else {
+        localStorage.removeItem('aidoc_token');
+      }
+      if (typeof nextRefreshToken === 'string' && nextRefreshToken) {
+        refreshToken = nextRefreshToken;
+        localStorage.setItem('aidoc_refresh_token', refreshToken);
+      }
+      startSessionKeepAlive();
+    }
+
+    function parseJwtExpMs(jwtStr) {
+      try {
+        const parts = String(jwtStr || '').split('.');
+        if (parts.length < 2) return null;
+        const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+        const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+        const payload = JSON.parse(atob(padded));
+        return typeof payload.exp === 'number' ? payload.exp * 1000 : null;
+      } catch {
+        return null;
+      }
+    }
+
+    function shouldRefreshTokenSoon(jwtStr, bufferMs = 15 * 60 * 1000) {
+      const expMs = parseJwtExpMs(jwtStr);
+      if (expMs === null) return false;
+      return Date.now() >= expMs - bufferMs;
+    }
+
+    function startSessionKeepAlive() {
+      if (sessionRefreshTimer) {
+        clearInterval(sessionRefreshTimer);
+        sessionRefreshTimer = null;
+      }
+      if (!token && !refreshToken) return;
+      sessionRefreshTimer = setInterval(() => {
+        if (token || refreshToken) {
+          ensureFreshAuthSession();
+        }
+      }, 5 * 60 * 1000);
+    }
+
+    async function refreshAccessToken() {
+      if (refreshInFlight) return refreshInFlight;
+      refreshInFlight = (async () => {
+        if (!token && !refreshToken) return 'unauthenticated';
+        try {
+          const headers = { 'Content-Type': 'application/json' };
+          if (token) headers.Authorization = `Bearer ${token}`;
+          const res = await fetch(`${API}/auth/refresh`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(refreshToken ? { refresh_token: refreshToken } : {}),
+          });
+          if (res.ok) {
+            const data = await res.json().catch(() => null);
+            if (data && data.access_token) {
+              setAuthSession(data.access_token, data.refresh_token || refreshToken);
+              return 'ok';
+            }
+          }
+          if (res.status === 401 || res.status === 403) {
+            return 'rejected';
+          }
+          return 'error';
+        } catch {
+          return 'error';
+        } finally {
+          refreshInFlight = null;
+        }
+      })();
+      return refreshInFlight;
+    }
+
+    async function ensureFreshAuthSession() {
+      if (!token && !refreshToken) return 'unauthenticated';
+      if ((!token && refreshToken) || shouldRefreshTokenSoon(token) || (token && !refreshToken)) {
+        const status = await refreshAccessToken();
+        if (status === 'rejected') {
+          logout();
+        }
+        return status;
+      }
+      return 'ok';
+    }
+
+    function notifySessionExpired() {
+      logout();
+      if (!sessionExpiryNotified) {
+        sessionExpiryNotified = true;
+        showToast('Session expired. Please sign in again.', 'err');
+      }
+    }
+
     async function apiFetch(path, options = {}) {
+      const isAuthCredentialPath =
+        path === '/auth/token' || path === '/auth/google' || path === '/auth/refresh';
+      if (!isAuthCredentialPath && !options._skipRefresh) {
+        await ensureFreshAuthSession();
+      }
+
+      const fetchOpts = { ...options };
+      delete fetchOpts._retried;
+      delete fetchOpts._skipRefresh;
       const headers = { ...(options.headers || {}) };
       if (token && !headers.Authorization) {
         headers.Authorization = `Bearer ${token}`;
       }
-      const res = await fetch(`${API}${path}`, { ...options, headers });
+      const res = await fetch(`${API}${path}`, { ...fetchOpts, headers });
       const contentType = res.headers.get('content-type') || '';
       let data = null;
       if (contentType.includes('application/json')) {
@@ -1183,9 +1504,16 @@
         data = text ? { detail: text } : null;
       }
 
-      if (res.status === 401 && path !== '/auth/token' && path !== '/auth/google') {
-        logout();
-        showToast('Session expired. Please sign in again.', 'err');
+      if (res.status === 401 && !isAuthCredentialPath && !options._retried) {
+        const refreshStatus = await refreshAccessToken();
+        if (refreshStatus === 'ok') {
+          return apiFetch(path, { ...options, _retried: true, _skipRefresh: true });
+        }
+        if (refreshStatus === 'rejected' || refreshStatus === 'unauthenticated') {
+          notifySessionExpired();
+        }
+      } else if (res.status === 401 && !isAuthCredentialPath && options._retried) {
+        notifySessionExpired();
       }
       if (res.status === 429) {
         showToast((data && data.detail) || 'Too many requests. Please wait a moment.', 'err');
@@ -1219,6 +1547,14 @@
     async function init() {
       setupDropzone();
       consumeGoogleHashCallback();
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && (token || refreshToken)) {
+          ensureFreshAuthSession();
+        }
+      });
+      if (token || refreshToken) {
+        await ensureFreshAuthSession();
+      }
       await Promise.all([loadSystemStatus(), loadLanguages(), loadAuthConfig()]);
       if (token) {
         await verifyAuth();
@@ -1262,6 +1598,8 @@
         ? allLanguages.filter(l =>
             l.name.toLowerCase().includes(needle) ||
             l.code.toLowerCase().includes(needle) ||
+            (l.native_name || '').toLowerCase().includes(needle) ||
+            (l.iso_code || '').toLowerCase().includes(needle) ||
             (l.region || '').toLowerCase().includes(needle)
           )
         : allLanguages;
@@ -1270,8 +1608,10 @@
       tgtSel.innerHTML = '';
 
       filtered.forEach(lang => {
-        srcSel.add(new Option(`${lang.name} (${lang.code})`, lang.code));
-        tgtSel.add(new Option(`${lang.name} (${lang.code})`, lang.code));
+        const nativeTag = (lang.native_name && lang.native_name !== lang.name) ? ` — ${lang.native_name}` : '';
+        const warnTag = lang.rendering_available === false ? ' [Unicode DOCX/TXT]' : '';
+        srcSel.add(new Option(`${lang.name}${nativeTag} (${lang.code})`, lang.code));
+        tgtSel.add(new Option(`${lang.name}${nativeTag} (${lang.code})${warnTag}`, lang.code));
       });
 
       if ([...srcSel.options].some(o => o.value === prevSrc)) srcSel.value = prevSrc;
@@ -1313,11 +1653,13 @@
       return custom || document.getElementById('targetLang').value;
     }
 
-    function fillDemoCreds() {
-      haptic(6);
-      document.getElementById('usernameInput').value = 'admin';
-      document.getElementById('passwordInput').value = 'admin';
-      showToast('Demo credentials filled (admin / admin)', 'ok');
+    function togglePasswordVisibility() {
+      const inp = document.getElementById('passwordInput');
+      const btn = document.getElementById('passwordToggleBtn');
+      if (!inp || !btn) return;
+      const isHidden = inp.type === 'password';
+      inp.type = isHidden ? 'text' : 'password';
+      btn.textContent = isHidden ? 'Hide' : 'Show';
     }
 
     function consumeGoogleHashCallback() {
@@ -1325,10 +1667,10 @@
       if (!hash.startsWith('#')) return;
       const params = new URLSearchParams(hash.slice(1));
       const googleToken = params.get('google_token');
+      const googleRefreshToken = params.get('google_refresh_token');
       const googleError = params.get('google_error');
       if (googleToken) {
-        token = googleToken;
-        localStorage.setItem('aidoc_token', token);
+        setAuthSession(googleToken, googleRefreshToken || '');
         history.replaceState(null, '', window.location.pathname + window.location.search);
         showToast('Signed in with Google', 'ok');
       } else if (googleError) {
@@ -1422,8 +1764,7 @@
           errEl.classList.remove('hidden');
           return;
         }
-        token = data.access_token;
-        localStorage.setItem('aidoc_token', token);
+        setAuthSession(data.access_token, data.refresh_token || '');
         showToast('Signed in with Google', 'ok');
         await verifyAuth();
       } catch {
@@ -1467,7 +1808,15 @@
     async function verifyAuth() {
       try {
         const { res, data } = await apiFetch('/auth/me');
-        if (!res.ok || !data) throw new Error();
+        if (!res.ok || !data) {
+          if (res.status === 401 || res.status === 403) {
+            logout();
+          } else {
+            showToast('Could not verify session right now. Retrying cleanly.', 'err');
+          }
+          return;
+        }
+        startSessionKeepAlive();
         document.getElementById('authCard').classList.add('hidden');
         document.getElementById('studioWorkspace').classList.remove('hidden');
         document.getElementById('loggedInBar').classList.remove('hidden');
@@ -1482,7 +1831,7 @@
         loadJobs();
         loadDocuments();
       } catch {
-        logout();
+        showToast('Temporary network issue while checking session.', 'err');
       }
     }
 
@@ -1501,8 +1850,7 @@
           errEl.classList.remove('hidden');
           return;
         }
-        token = data.access_token;
-        localStorage.setItem('aidoc_token', token);
+        setAuthSession(data.access_token, data.refresh_token || '');
         showToast('Signed in successfully', 'ok');
         await verifyAuth();
       } catch {
@@ -1618,17 +1966,28 @@
       } catch {}
     }
 
-    function startExecElapsedTimer() {
+    function parseJobCreatedAtMs(createdAtIso) {
+      if (!createdAtIso) return null;
+      const raw = String(createdAtIso).trim();
+      if (!raw) return null;
+      const normalized = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw) ? raw : `${raw}Z`;
+      const parsed = Date.parse(normalized);
+      return Number.isFinite(parsed) ? parsed : null;
+    }
+
+    function startExecElapsedTimer(createdAtIso = null) {
       stopExecElapsedTimer();
-      execStartedAt = Date.now();
+      const parsedMs = parseJobCreatedAtMs(createdAtIso);
+      execStartedAt = parsedMs !== null ? parsedMs : Date.now();
       const chip = document.getElementById('execElapsedChip');
-      if (chip) chip.textContent = 'Elapsed: 0s';
-      execTimerInterval = setInterval(() => {
+      const updateChip = () => {
         const secs = Math.max(0, Math.floor((Date.now() - execStartedAt) / 1000));
         const mins = Math.floor(secs / 60);
         const rem = secs % 60;
         if (chip) chip.textContent = mins > 0 ? `Elapsed: ${mins}m ${rem}s` : `Elapsed: ${secs}s`;
-      }, 1000);
+      };
+      updateChip();
+      execTimerInterval = setInterval(updateChip, 1000);
     }
 
     function stopExecElapsedTimer() {
@@ -1646,11 +2005,17 @@
 
     function logout() {
       if (pollTimer) clearInterval(pollTimer);
+      if (sessionRefreshTimer) {
+        clearInterval(sessionRefreshTimer);
+        sessionRefreshTimer = null;
+      }
       stopExecElapsedTimer();
       token = '';
+      refreshToken = '';
       activeJobId = null;
       activeJobData = null;
       localStorage.removeItem('aidoc_token');
+      localStorage.removeItem('aidoc_refresh_token');
       try {
         if (window.google && window.google.accounts && window.google.accounts.id) {
           window.google.accounts.id.disableAutoSelect();
@@ -1784,6 +2149,22 @@
           box.innerHTML = `<div class="muted">${escapeHtml(errDetail)}</div>`;
           return;
         }
+
+        // Trigger Comic/Document classification alongside language/context pre-analysis
+        apiFetch(`/comic/documents/${reusedFileId}/classify?requested_mode=${encodeURIComponent(document.getElementById('documentModeSelect').value)}&source_lang=${encodeURIComponent(data.detected_language || 'auto')}`, { method: 'POST' })
+          .then(({ res: cRes, data: cData }) => {
+            if (cRes && cRes.ok && cData) {
+              const badge = document.getElementById('docClassBadge');
+              if (badge) {
+                badge.textContent = cData.is_comic
+                  ? `Detected: Comic / Manga (${cData.recommended_reading_direction.toUpperCase()})`
+                  : `Detected: ${cData.document_type.replace(/_/g, ' ')}`;
+              }
+              if (cData.is_comic && document.getElementById('readingDirSelect').value === 'auto') {
+                document.getElementById('docType').value = 'comic';
+              }
+            }
+          }).catch(() => {});
 
         // Auto-select detected source language in dropdown so user immediately sees it
         const srcSel = document.getElementById('sourceLang');
@@ -1985,7 +2366,7 @@
       URL.revokeObjectURL(url);
     }
 
-    function prepareExecutionWindow(filename, srcLang, tgtLang) {
+    function prepareExecutionWindow(filename, srcLang, tgtLang, createdAtIso = null) {
       const fBadge = document.getElementById('execFileBadge');
       const lBadge = document.getElementById('execLangBadge');
       const headline = document.getElementById('execHeadline');
@@ -1996,6 +2377,7 @@
       const procBtn = document.getElementById('stepBtnProcessing');
       const resBtn = document.getElementById('stepBtnResult');
       const pulse = document.getElementById('execPulseDot');
+      const stopBtn = document.getElementById('stopExecBtn');
 
       if (fBadge) fBadge.textContent = filename || 'Document';
       if (lBadge) lBadge.textContent = `${srcLang || 'auto'} → ${tgtLang || 'target'}`;
@@ -2004,13 +2386,18 @@
       if (errBox) errBox.classList.add('hidden');
       if (vis) vis.classList.remove('paused');
       if (bar) { bar.style.width = '4%'; bar.classList.add('animating'); }
+      if (stopBtn) {
+        stopBtn.disabled = false;
+        stopBtn.textContent = '■ Stop Translation';
+        stopBtn.classList.remove('hidden');
+      }
       document.getElementById('pctText').textContent = '0%';
       document.getElementById('stepText').textContent = 'Starting...';
       updateStagePills(0, 'pending');
       if (procBtn) { procBtn.disabled = false; procBtn.classList.remove('done'); }
       if (resBtn) { resBtn.disabled = true; resBtn.classList.remove('done'); }
       if (pulse) pulse.classList.remove('hidden');
-      startExecElapsedTimer();
+      startExecElapsedTimer(createdAtIso);
       switchStudioView('processing');
     }
 
@@ -2051,6 +2438,12 @@
           include_explanations: document.getElementById('includeExplanations').checked,
           summarize: document.getElementById('summarizeToggle').checked,
           custom_instructions: (document.getElementById('customInstructions').value || '').trim() || null,
+          document_mode: document.getElementById('documentModeSelect').value,
+          reading_direction: document.getElementById('readingDirSelect').value,
+          ocr_mode: document.getElementById('ocrModeSelect').value,
+          translation_style: document.getElementById('translationStyleSelect').value,
+          preserve_names: document.getElementById('preserveNamesToggle').checked,
+          sfx_mode: document.getElementById('sfxModeSelect').value,
         };
 
         const { res: trRes, data: trData } = await apiFetch(`/translate?file_id=${targetFileId}`, {
@@ -2093,30 +2486,87 @@
       });
     }
 
+    let activeEventSource = null;
+
+    function updateTelemetryChips(tel) {
+      const tp = document.getElementById('execThroughputChip');
+      const bc = document.getElementById('execBatchesChip');
+      if (!tel) {
+        if (tp) tp.classList.add('hidden');
+        if (bc) bc.classList.add('hidden');
+        return;
+      }
+      if (tp && tel.total_pages != null) {
+        const rate = tel.pages_per_sec ? ` · ${tel.pages_per_sec} p/s` : '';
+        const eta = tel.eta_seconds != null ? ` · ETA ${Math.round(tel.eta_seconds)}s` : '';
+        tp.textContent = `Pages: ${tel.processed_pages ?? 0}/${tel.total_pages}${rate}${eta}`;
+        tp.classList.remove('hidden');
+      }
+      if (bc && tel.total_batches != null) {
+        const hits = (tel.cache_hits || 0) + (tel.tm_hits || 0);
+        const hitStr = hits > 0 ? ` · ${hits} cached/TM` : '';
+        bc.textContent = `Batches: ${tel.completed_batches ?? 0}/${tel.total_batches}${hitStr}`;
+        bc.classList.remove('hidden');
+      }
+    }
+
     function pollJob(jobId, switchOnActive = false) {
       if (pollTimer) clearInterval(pollTimer);
+      if (activeEventSource) { try { activeEventSource.close(); } catch {} activeEventSource = null; }
+      updateTelemetryChips(null);
       const errBox = document.getElementById('executionErrorBox');
       if (errBox) errBox.classList.add('hidden');
       const procBtn = document.getElementById('stepBtnProcessing');
       if (procBtn) procBtn.disabled = false;
 
+      if (window.EventSource && token) {
+        try {
+          activeEventSource = new EventSource(`${API}/jobs/${jobId}/events?token=${encodeURIComponent(token)}`);
+          activeEventSource.onmessage = (ev) => {
+            try {
+              const evt = JSON.parse(ev.data || '{}');
+              if (evt.telemetry) updateTelemetryChips(evt.telemetry);
+              if (typeof evt.progress === 'number') {
+                document.getElementById('progressBar').style.width = `${evt.progress}%`;
+                document.getElementById('pctText').textContent = `${evt.progress}%`;
+              }
+              if (evt.current_step) {
+                document.getElementById('stepText').textContent = evt.current_step;
+              }
+              if (evt.status) updateStagePills(evt.progress || 0, evt.status);
+            } catch {}
+          };
+          activeEventSource.onerror = () => {
+            if (activeEventSource) { try { activeEventSource.close(); } catch {} activeEventSource = null; }
+          };
+        } catch {}
+      }
+
+      const ACTIVE_JOB_STATUSES = ['pending', 'processing', 'analyzing', 'translating', 'refining', 'generating_output'];
+      let elapsedSynced = false;
       let consecutiveErrors = 0;
       const check = async () => {
         try {
           const { res, data: job } = await apiFetch(`/jobs/${jobId}?include_result=false`);
           if (!res.ok || !job) {
             consecutiveErrors++;
-            if ([401, 403, 404].includes(res.status) || consecutiveErrors >= 5) {
+            if ([401, 403, 404].includes(res.status) || consecutiveErrors >= 20) {
               clearInterval(pollTimer);
+              if (activeEventSource) { try { activeEventSource.close(); } catch {} activeEventSource = null; }
               stopExecElapsedTimer();
             }
             return;
           }
           consecutiveErrors = 0;
+          if (job.telemetry) updateTelemetryChips(job.telemetry);
 
-          if (switchOnActive && (job.status === 'pending' || job.status === 'processing')) {
+          if (switchOnActive && ACTIVE_JOB_STATUSES.includes(job.status)) {
             switchOnActive = false;
-            prepareExecutionWindow('Active Translation Job', job.source_lang, job.target_lang);
+            prepareExecutionWindow('Active Translation Job', job.source_lang, job.target_lang, job.created_at);
+            elapsedSynced = true;
+          } else if (!elapsedSynced && job.created_at && ACTIVE_JOB_STATUSES.includes(job.status)) {
+            startExecElapsedTimer(job.created_at);
+            elapsedSynced = true;
           }
 
           const pct = job.progress || 0;
@@ -2134,9 +2584,13 @@
             fBadge.textContent = job.result.filename;
           }
 
+          const stopBtn = document.getElementById('stopExecBtn');
+
           if (job.status === 'completed') {
             clearInterval(pollTimer);
+            if (activeEventSource) { try { activeEventSource.close(); } catch {} activeEventSource = null; }
             stopExecElapsedTimer();
+            if (stopBtn) stopBtn.classList.add('hidden');
             const pulse = document.getElementById('execPulseDot');
             if (pulse) pulse.classList.add('hidden');
             const bar = document.getElementById('progressBar');
@@ -2151,9 +2605,10 @@
             if (resBtn) { resBtn.disabled = false; resBtn.classList.add('done'); }
             switchStudioView('result');
             loadJobs();
-          } else if (job.status === 'failed') {
+          } else if (job.status === 'failed' || job.status === 'cancelled') {
             clearInterval(pollTimer);
             stopExecElapsedTimer();
+            if (stopBtn) stopBtn.classList.add('hidden');
             const pulse = document.getElementById('execPulseDot');
             if (pulse) pulse.classList.add('hidden');
             const bar = document.getElementById('progressBar');
@@ -2162,20 +2617,26 @@
             if (vis) vis.classList.add('paused');
             const headline = document.getElementById('execHeadline');
             if (headline) headline.textContent = 'Translation Stopped';
+            const msg = job.error || (job.status === 'cancelled' ? 'Translation stopped by user.' : 'Translation failed');
             const execErrText = document.getElementById('executionErrorText');
-            if (execErrText) execErrText.textContent = job.error || 'Translation failed';
+            if (execErrText) execErrText.textContent = msg;
             if (errBox) errBox.classList.remove('hidden');
             const errEl = document.getElementById('uploadError');
-            errEl.textContent = job.error || 'Translation failed';
+            errEl.textContent = msg;
             errEl.classList.remove('hidden');
             switchStudioView('processing');
             loadJobs();
           } else {
-            if (!execTimerInterval) startExecElapsedTimer();
+            if (!execTimerInterval) startExecElapsedTimer(job.created_at);
+            if (stopBtn) {
+              stopBtn.disabled = false;
+              stopBtn.textContent = '■ Stop Translation';
+              stopBtn.classList.remove('hidden');
+            }
           }
         } catch {
           consecutiveErrors++;
-          if (consecutiveErrors >= 5) {
+          if (consecutiveErrors >= 20) {
             clearInterval(pollTimer);
             stopExecElapsedTimer();
           }
@@ -2203,21 +2664,26 @@
 
       const cp = job.context_profile || {};
       const stats = job.usage_stats || {};
+      const qa = stats.quality_report || {};
       const glossaryEntries = Object.entries(cp.glossary || {}).slice(0, 10);
       const ocrInfo = (stats.ocr_pages && stats.ocr_pages.length)
         ? `OCR Pages: ${stats.ocr_pages.length}`
-        : `Method: ${stats.extraction_method || 'text'}`;
+        : `Route: ${stats.pipeline_route || stats.extraction_method || 'TEXT_PDF'}`;
+      const failedCount = (job.failed_batches && job.failed_batches.length) || Number(stats.failed_batches_count || 0);
 
       document.getElementById('contextBox').innerHTML = `
-        <strong>Detected Document Context</strong>
+        <strong>Detected Document Context &amp; Quality Audit</strong>
         <div class="muted" style="margin-top:4px;">${escapeHtml(cp.subject_summary || 'Context profile generated')}</div>
         <div class="chips">
           <span class="chip">Genre: ${escapeHtml(cp.genre || 'general')}</span>
-          <span class="chip">Tone: ${escapeHtml(cp.tone_and_style || 'natural')}</span>
-          <span class="chip">Audience: ${escapeHtml(cp.target_audience || 'general')}</span>
+          <span class="chip">Style: ${escapeHtml(cp.translation_style || cp.tone_and_style || 'natural')}</span>
           <span class="chip">${escapeHtml(srcName)} &rarr; ${escapeHtml(tgtName)}</span>
           <span class="chip">Engine: ${escapeHtml(stats.translation_engine || 'auto')}</span>
           <span class="chip">${escapeHtml(ocrInfo)}</span>
+          ${typeof qa.completeness_ratio === 'number' ? `<span class="chip">Completeness: ${Math.round(qa.completeness_ratio * 100)}%</span>` : ''}
+          ${typeof qa.script_compliance_ratio === 'number' ? `<span class="chip">Script Compliance: ${Math.round(qa.script_compliance_ratio * 100)}%</span>` : ''}
+          ${(stats.cache_hits || stats.tm_hits) ? `<span class="chip">Cache/TM Hits: ${(stats.cache_hits || 0) + (stats.tm_hits || 0)}</span>` : ''}
+          ${failedCount > 0 ? `<button type="button" class="mini-chip" style="border-color:rgba(245,158,11,0.55); color:#fde68a;" onclick="retryFailedBatches('${job.job_id}')">⚠ Retry ${failedCount} Failed Batch(es)</button>` : ''}
         </div>
         ${glossaryEntries.length ? `<div class="chips" style="margin-top:8px;">${glossaryEntries.map(([k,v]) => `<span class="chip">${escapeHtml(k)} = ${escapeHtml(v)}</span>`).join('')}</div>` : ''}
       `;
@@ -2235,20 +2701,309 @@
       );
 
       document.getElementById('segmentsContainer').innerHTML = segs.length
-        ? segs.map(seg => `
+        ? segs.map((seg, idx) => `
             <div class="segment-card">
               ${compare ? `
                 <div class="segment-compare">
                   <div class="segment-orig">${escapeHtml(seg.text || '')}</div>
-                  <div class="segment-trans">${escapeHtml(seg.translated_text || '')}</div>
+                  <div class="segment-trans" id="segTrans_${idx}">${escapeHtml(seg.translated_text || '')}</div>
                 </div>
               ` : `
-                <div class="segment-trans">${escapeHtml(seg.translated_text || '')}</div>
+                <div class="segment-trans" id="segTrans_${idx}">${escapeHtml(seg.translated_text || '')}</div>
               `}
               ${seg.explanation ? `<div class="segment-expl"><strong>Reading Note:</strong> ${escapeHtml(seg.explanation)}</div>` : ''}
+              <div style="display:flex; gap:6px; margin-top:8px; justify-content:flex-end; align-items:center;">
+                <button type="button" class="mini-chip" onclick="submitSegmentFeedback(${idx}, 'approved')">✓ Approve TM</button>
+                <button type="button" class="mini-chip" onclick="editSegmentInline(${idx})">✎ Edit</button>
+              </div>
             </div>
           `).join('')
         : '<div class="muted" style="padding:16px 0;">No segments match your filter.</div>';
+      window._renderedSegments = segs;
+      syncChatDocumentOptions();
+      initComicStudioForCurrentJob();
+    }
+
+    // --- Interactive Comic / Manga Visual Studio & Region Editor ---
+    let comicPageNum = 1;
+    let comicTotalPages = 1;
+    let comicZoom = 1.0;
+    let comicCompareMode = 'split';
+    let comicPageData = null;
+    let comicSelectedRegionId = null;
+    let comicObjectUrls = [];
+
+    function clearComicObjectUrls() {
+      comicObjectUrls.forEach(u => { try { URL.revokeObjectURL(u); } catch {} });
+      comicObjectUrls = [];
+    }
+
+    async function initComicStudioForCurrentJob() {
+      const card = document.getElementById('comicStudioCard');
+      const annBtn = document.getElementById('dlComicAnnotatedBtn');
+      const trBtn = document.getElementById('dlComicTranscriptBtn');
+      if (!card) return;
+      const isComic = Boolean(
+        activeJobData &&
+        activeJobData.result &&
+        (activeJobData.result.comic_summary || (activeJobData.usage_stats && activeJobData.usage_stats.is_comic))
+      );
+      if (!isComic) {
+        card.classList.add('hidden');
+        if (annBtn) annBtn.classList.add('hidden');
+        if (trBtn) trBtn.classList.add('hidden');
+        clearComicObjectUrls();
+        return;
+      }
+      card.classList.remove('hidden');
+      if (annBtn) annBtn.classList.remove('hidden');
+      if (trBtn) trBtn.classList.remove('hidden');
+      comicPageNum = 1;
+      comicSelectedRegionId = null;
+      await Promise.all([loadComicPage(1), loadComicQualitySummary()]);
+    }
+
+    async function loadComicQualitySummary() {
+      if (!activeJobId || !token) return;
+      const { res, data } = await apiFetch(`/comic/jobs/${activeJobId}/quality`);
+      if (!res.ok || !data) return;
+      const qChip = document.getElementById('comicQualityChip');
+      if (qChip) {
+        qChip.textContent = `${data.flagged_regions} Flagged / ${data.total_regions} Regions`;
+      }
+      const qTxt = document.getElementById('comicQaSummaryText');
+      if (qTxt) {
+        qTxt.textContent = `Low Conf: ${data.low_confidence_count} · Overflow: ${data.overflow_count} · Untranslated: ${data.untranslated_count} · Art Preserved Overlays: ${data.mask_fallback_count}`;
+      }
+    }
+
+    async function loadComicPage(pageNum) {
+      if (!activeJobId || !token) return;
+      const { res, data } = await apiFetch(`/comic/jobs/${activeJobId}/pages/${pageNum}`);
+      if (!res.ok || !data) return;
+      comicPageData = data;
+      comicPageNum = data.page_number;
+      comicTotalPages = data.total_pages;
+
+      document.getElementById('comicPageIndicator').textContent = `Page ${comicPageNum} / ${comicTotalPages}`;
+      document.getElementById('comicDirChip').textContent = (data.reading_direction || 'rtl').toUpperCase();
+      document.getElementById('comicPanelCountBadge').textContent = `${(data.panels || []).length} panels`;
+
+      clearComicObjectUrls();
+      const cacheBust = Date.now();
+      const [origRes, ovRes, trRes] = await Promise.all([
+        fetchAuthBlob(`/comic/jobs/${activeJobId}/pages/${comicPageNum}/image?layer=original&t=${cacheBust}`),
+        fetchAuthBlob(`/comic/jobs/${activeJobId}/pages/${comicPageNum}/image?layer=ocr_overlay&t=${cacheBust}`),
+        fetchAuthBlob(`/comic/jobs/${activeJobId}/pages/${comicPageNum}/image?layer=translated&t=${cacheBust}`),
+      ]);
+      for (const [imgId, r] of [['comicImgOrig', origRes], ['comicImgOverlay', ovRes], ['comicImgTrans', trRes]]) {
+        if (r && r.ok) {
+          const url = URL.createObjectURL(await r.blob());
+          comicObjectUrls.push(url);
+          const el = document.getElementById(imgId);
+          if (el) el.src = url;
+        }
+      }
+
+      renderComicRegionsAndHotspots();
+    }
+
+    function renderComicRegionsAndHotspots() {
+      if (!comicPageData) return;
+      const regions = comicPageData.regions || [];
+      const pw = Math.max(1, comicPageData.width || 595);
+      const ph = Math.max(1, comicPageData.height || 842);
+
+      const hotspotsEl = document.getElementById('comicHotspotsLayer');
+      if (hotspotsEl) {
+        hotspotsEl.innerHTML = regions.map(r => {
+          const [x1, y1, x2, y2] = r.bounding_box;
+          const left = ((x1 / pw) * 100).toFixed(2);
+          const top = ((y1 / ph) * 100).toFixed(2);
+          const w = (Math.max(1, x2 - x1) / pw * 100).toFixed(2);
+          const h = (Math.max(1, y2 - y1) / ph * 100).toFixed(2);
+          const cls = [
+            'comic-region-hotspot',
+            r.needs_review ? 'flagged' : '',
+            r.region_id === comicSelectedRegionId ? 'selected' : '',
+          ].filter(Boolean).join(' ');
+          return `<div class="${cls}" style="left:${left}%; top:${top}%; width:${w}%; height:${h}%;" onclick="selectComicRegion('${escapeHtml(r.region_id)}')" title="#${r.reading_order} ${escapeHtml(r.region_type)}"></div>`;
+        }).join('');
+      }
+
+      const listEl = document.getElementById('comicRegionList');
+      if (listEl) {
+        listEl.innerHTML = regions.length
+          ? regions.map(r => `
+              <div class="comic-region-row ${r.needs_review ? 'flagged' : ''} ${r.region_id === comicSelectedRegionId ? 'selected' : ''}" onclick="selectComicRegion('${escapeHtml(r.region_id)}')">
+                <div style="display:flex; justify-content:space-between; gap:6px; margin-bottom:4px;">
+                  <strong>#${r.reading_order} · ${escapeHtml(r.region_type)}</strong>
+                  <span class="chip">${r.confidence !== null && r.confidence !== undefined ? `${Math.round(r.confidence * 100)}% conf` : escapeHtml(r.ocr_provider)}</span>
+                </div>
+                <div class="muted" style="font-size:0.78rem;">Orig: ${escapeHtml(r.original_text || '(empty)')}</div>
+                <div style="color:#fafafa; margin-top:2px;">Trans: ${escapeHtml(r.translated_text || '')}</div>
+              </div>
+            `).join('')
+          : '<div class="muted" style="padding:10px;">No text regions detected on this page.</div>';
+      }
+
+      if (comicSelectedRegionId) {
+        const activeReg = regions.find(r => r.region_id === comicSelectedRegionId);
+        if (activeReg) populateComicRegionEditor(activeReg);
+      } else if (regions.length) {
+        selectComicRegion(regions[0].region_id);
+      } else {
+        document.getElementById('comicRegionEditorFields').classList.add('hidden');
+        document.getElementById('comicRegionEditorEmpty').classList.remove('hidden');
+      }
+    }
+
+    function selectComicRegion(regionId) {
+      comicSelectedRegionId = regionId;
+      if (!comicPageData) return;
+      const reg = (comicPageData.regions || []).find(r => r.region_id === regionId);
+      if (!reg) return;
+      populateComicRegionEditor(reg);
+      renderComicRegionsAndHotspotsNoReselect();
+    }
+
+    function renderComicRegionsAndHotspotsNoReselect() {
+      if (!comicPageData) return;
+      document.querySelectorAll('.comic-region-hotspot').forEach(el => {
+        const oc = el.getAttribute('onclick') || '';
+        el.classList.toggle('selected', oc.includes(`'${comicSelectedRegionId}'`));
+      });
+      document.querySelectorAll('.comic-region-row').forEach(el => {
+        const oc = el.getAttribute('onclick') || '';
+        el.classList.toggle('selected', oc.includes(`'${comicSelectedRegionId}'`));
+      });
+    }
+
+    function populateComicRegionEditor(reg) {
+      document.getElementById('comicRegionEditorEmpty').classList.add('hidden');
+      document.getElementById('comicRegionEditorFields').classList.remove('hidden');
+      document.getElementById('editRegionBadge').textContent = `#${reg.reading_order} · ${reg.panel_id}`;
+      document.getElementById('editRegionType').value = reg.region_type || 'speech_bubble';
+      document.getElementById('editReadingOrder').value = reg.reading_order || 1;
+      document.getElementById('editOriginalText').value = reg.original_text || '';
+      document.getElementById('editTranslatedText').value = reg.translated_text || '';
+      const reasons = (reg.review_reasons || []).join(' · ');
+      document.getElementById('editRegionReasons').textContent = reasons ? `QA Notes: ${reasons}` : 'QA Status: Clean';
+    }
+
+    async function saveComicRegionEdit(approveManual = true) {
+      if (!activeJobId || !comicSelectedRegionId) return;
+      const payload = {
+        region_type: document.getElementById('editRegionType').value,
+        reading_order: parseInt(document.getElementById('editReadingOrder').value || '1', 10),
+        original_text: document.getElementById('editOriginalText').value,
+        translated_text: document.getElementById('editTranslatedText').value,
+        approve_manual: approveManual,
+      };
+      const { res, data } = await apiFetch(`/comic/jobs/${activeJobId}/regions/${encodeURIComponent(comicSelectedRegionId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok || !data) {
+        showToast((data && data.detail) || 'Failed to update region', 'err');
+        return;
+      }
+      showToast('Saved correction & re-rendered page!', 'ok');
+      await Promise.all([loadComicPage(comicPageNum), loadComicQualitySummary()]);
+    }
+
+    async function retryComicRegionOcr() {
+      if (!activeJobId || !comicSelectedRegionId) return;
+      const { res, data } = await apiFetch(`/comic/jobs/${activeJobId}/regions/${encodeURIComponent(comicSelectedRegionId)}/retry-ocr`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ high_accuracy: true }),
+      });
+      if (!res.ok || !data) {
+        showToast((data && data.detail) || 'Region OCR retry failed', 'err');
+        return;
+      }
+      showToast('Re-ran crop OCR & updated page!', 'ok');
+      await Promise.all([loadComicPage(comicPageNum), loadComicQualitySummary()]);
+    }
+
+    async function retryComicRegionTranslate() {
+      if (!activeJobId || !comicSelectedRegionId) return;
+      const { res, data } = await apiFetch(`/comic/jobs/${activeJobId}/regions/${encodeURIComponent(comicSelectedRegionId)}/retry-translate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ translation_style: document.getElementById('translationStyleSelect').value }),
+      });
+      if (!res.ok || !data) {
+        showToast((data && data.detail) || 'Region translation retry failed', 'err');
+        return;
+      }
+      showToast('Re-translated region with panel context!', 'ok');
+      await Promise.all([loadComicPage(comicPageNum), loadComicQualitySummary()]);
+    }
+
+    function changeComicPage(delta) {
+      const next = Math.max(1, Math.min(comicTotalPages, comicPageNum + delta));
+      if (next !== comicPageNum) {
+        comicSelectedRegionId = null;
+        loadComicPage(next);
+      }
+    }
+
+    function setComicCompareMode(mode) {
+      comicCompareMode = mode;
+      const grid = document.getElementById('comicViewerGrid');
+      const colOrig = document.getElementById('comicColOrig');
+      const colOcr = document.getElementById('comicColOcr');
+      document.getElementById('viewModeSplitBtn').classList.toggle('active', mode === 'split');
+      document.getElementById('viewModeSingleBtn').classList.toggle('active', mode !== 'split');
+      if (mode === 'split') {
+        grid.className = 'comic-viewer-grid split-3';
+        colOrig.classList.remove('hidden');
+        colOcr.classList.remove('hidden');
+      } else {
+        grid.className = 'comic-viewer-grid single-1';
+        colOrig.classList.add('hidden');
+        colOcr.classList.add('hidden');
+      }
+    }
+
+    function zoomComic(delta) {
+      comicZoom = Math.max(0.6, Math.min(2.2, Math.round((comicZoom + delta) * 10) / 10));
+      document.getElementById('comicZoomLabel').textContent = `${Math.round(comicZoom * 100)}%`;
+      document.querySelectorAll('#comicViewerGrid img').forEach(img => {
+        img.style.width = `${Math.round(comicZoom * 100)}%`;
+        img.style.maxWidth = 'none';
+      });
+    }
+
+    function onDocumentModeChange() {
+      const sel = document.getElementById('documentModeSelect');
+      const badge = document.getElementById('docClassBadge');
+      if (!sel || !badge) return;
+      const optText = (sel.options[sel.selectedIndex] && sel.options[sel.selectedIndex].textContent) || sel.value;
+      badge.textContent = `Mode: ${optText.replace(' (Recommended)', '')}`;
+    }
+
+    async function downloadComicVariant(variant) {
+      if (!activeJobId || (!token && !refreshToken)) return;
+      try {
+        const res = await fetchAuthBlob(`/comic/jobs/${activeJobId}/export?variant=${encodeURIComponent(variant)}`);
+        if (!res.ok) { showToast(`Comic ${variant} PDF unavailable`, 'err'); return; }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `translated_${activeJobId}_${variant}.pdf`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        showToast(`Downloaded ${variant} PDF`, 'ok');
+      } catch {
+        showToast('Network error downloading comic PDF', 'err');
+      }
     }
 
     function switchWorkspaceTab(tab) {
@@ -2271,6 +3026,10 @@
       loadJobs();
     }
 
+    function isActiveJobStatus(status) {
+      return ['pending', 'processing', 'analyzing', 'translating', 'refining', 'generating_output'].includes(status);
+    }
+
     async function loadJobs() {
       if (!token) return;
       const qs = jobStatusFilter ? `?status=${encodeURIComponent(jobStatusFilter)}&limit=20` : '?limit=20';
@@ -2286,7 +3045,8 @@
           </div>
           <div style="display:flex; gap:6px; align-items:center; flex-shrink:0;" onclick="event.stopPropagation()">
             <span class="chip">${j.progress}%</span>
-            ${j.status === 'failed' ? `<button class="btn-secondary" style="padding:4px 8px; font-size:0.74rem;" onclick="retryJob('${j.job_id}')">Retry</button>` : ''}
+            ${isActiveJobStatus(j.status) ? `<button class="btn-secondary" style="padding:4px 8px; font-size:0.74rem; border-color:rgba(239,68,68,0.45); color:#fecaca;" onclick="cancelJob('${j.job_id}')">Stop</button>` : ''}
+            ${(j.status === 'failed' || j.status === 'cancelled') ? `<button class="btn-secondary" style="padding:4px 8px; font-size:0.74rem;" onclick="retryJob('${j.job_id}')">Retry</button>` : ''}
             <button class="btn-secondary" style="padding:4px 8px; font-size:0.74rem;" onclick="deleteJob('${j.job_id}')" title="Delete job">✕</button>
           </div>
         </div>
@@ -2316,6 +3076,49 @@
       `).join('');
     }
 
+    async function cancelJob(jobId) {
+      haptic(10);
+      if (!token || !jobId) return;
+      const stopBtn = document.getElementById('stopExecBtn');
+      if (jobId === activeJobId && stopBtn) {
+        stopBtn.disabled = true;
+        stopBtn.textContent = 'Stopping...';
+      }
+      const { res, data } = await apiFetch(`/jobs/${jobId}/cancel`, { method: 'POST' });
+      if (res.ok) {
+        showToast('Translation stopped. Saved progress preserved.', 'ok');
+        if (jobId === activeJobId) {
+          if (pollTimer) clearInterval(pollTimer);
+          stopExecElapsedTimer();
+          if (stopBtn) stopBtn.classList.add('hidden');
+          const pulse = document.getElementById('execPulseDot');
+          if (pulse) pulse.classList.add('hidden');
+          const bar = document.getElementById('progressBar');
+          if (bar) bar.classList.remove('animating');
+          const vis = document.getElementById('execVisual');
+          if (vis) vis.classList.add('paused');
+          const headline = document.getElementById('execHeadline');
+          if (headline) headline.textContent = 'Translation Stopped';
+          document.getElementById('stepText').textContent = 'Stopped by user';
+          const execErrText = document.getElementById('executionErrorText');
+          const errBox = document.getElementById('executionErrorBox');
+          if (execErrText) execErrText.textContent = 'Translation stopped by user. You can click Retry from Checkpoint anytime.';
+          if (errBox) errBox.classList.remove('hidden');
+        }
+        loadJobs();
+      } else {
+        if (jobId === activeJobId && stopBtn) {
+          stopBtn.disabled = false;
+          stopBtn.textContent = '■ Stop Translation';
+        }
+        showToast((data && data.detail) || 'Could not stop translation', 'err');
+      }
+    }
+
+    function stopActiveJob() {
+      if (activeJobId) cancelJob(activeJobId);
+    }
+
     async function retryJob(jobId) {
       haptic(10);
       if (!token) return;
@@ -2332,6 +3135,60 @@
 
     function retryActiveJob() {
       if (activeJobId) retryJob(activeJobId);
+    }
+
+    async function retryFailedBatches(jobId) {
+      haptic(8);
+      if (!token) return;
+      const { res, data } = await apiFetch(`/jobs/${jobId}/retry-failed-batches`, { method: 'POST' });
+      if (!res.ok) {
+        showToast((data && data.detail) || 'Unable to retry failed batches', 'err');
+        return;
+      }
+      activeJobId = jobId;
+      prepareExecutionWindow('Retrying Failed Batches', activeJobData && activeJobData.source_lang, activeJobData && activeJobData.target_lang);
+      switchStudioView('processing');
+      pollJob(jobId);
+    }
+
+    async function submitSegmentFeedback(idx, status, customText = null) {
+      if (!activeJobData || !window._renderedSegments || !window._renderedSegments[idx]) return;
+      const seg = window._renderedSegments[idx];
+      const corrected = customText !== null ? customText : (seg.translated_text || '');
+      const { res } = await apiFetch(`/jobs/${activeJobData.job_id}/corrections`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          segment_id: String(seg.segment_id || `seg_${idx}`),
+          source_text: String(seg.text || ''),
+          original_translation: String(seg.translated_text || ''),
+          corrected_translation: String(corrected || seg.translated_text || ''),
+          source_lang: activeJobData.source_lang || 'auto',
+          target_lang: activeJobData.target_lang || 'eng_Latn',
+          status,
+          style: (activeJobData.context_profile && activeJobData.context_profile.translation_style) || 'natural',
+          consent_for_improvement: false,
+        }),
+      });
+      if (res.ok) {
+        if (customText !== null) {
+          seg.translated_text = customText;
+          const el = document.getElementById(`segTrans_${idx}`);
+          if (el) el.textContent = customText;
+        }
+        showToast(status === 'approved' ? 'Approved into your Translation Memory' : 'Saved edit into your Translation Memory', 'ok');
+      } else {
+        showToast('Could not save segment feedback', 'err');
+      }
+    }
+
+    function editSegmentInline(idx) {
+      if (!window._renderedSegments || !window._renderedSegments[idx]) return;
+      const seg = window._renderedSegments[idx];
+      const updated = window.prompt('Edit translated segment (saved to your personal Translation Memory):', seg.translated_text || '');
+      if (updated !== null && updated.trim()) {
+        submitSegmentFeedback(idx, 'edited', updated.trim());
+      }
     }
 
     async function deleteJob(jobId) {
@@ -2389,13 +3246,28 @@
       }
     }
 
+    async function fetchAuthBlob(path, retried = false) {
+      await ensureFreshAuthSession();
+      const res = await fetch(`${API}${path}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {}
+      });
+      if (res.status === 401 && !retried) {
+        const refreshStatus = await refreshAccessToken();
+        if (refreshStatus === 'ok') {
+          return fetchAuthBlob(path, true);
+        }
+        if (refreshStatus === 'rejected' || refreshStatus === 'unauthenticated') {
+          notifySessionExpired();
+        }
+      }
+      return res;
+    }
+
     async function previewOutput(fmt = 'pdf') {
       haptic(8);
-      if (!activeJobId || !token) return;
+      if (!activeJobId || (!token && !refreshToken)) return;
       try {
-        const res = await fetch(`${API}/jobs/${activeJobId}/download?format=${fmt}`, {
-          headers: { Authorization: `Bearer ${token}` }
-        });
+        const res = await fetchAuthBlob(`/jobs/${activeJobId}/download?format=${fmt}`);
         if (!res.ok) {
           showToast('Preview failed or file missing', 'err');
           return;
@@ -2420,11 +3292,9 @@
 
     async function downloadOutput(fmt) {
       haptic(8);
-      if (!activeJobId || !token) return;
+      if (!activeJobId || (!token && !refreshToken)) return;
       try {
-        const res = await fetch(`${API}/jobs/${activeJobId}/download?format=${fmt}`, {
-          headers: { Authorization: `Bearer ${token}` }
-        });
+        const res = await fetchAuthBlob(`/jobs/${activeJobId}/download?format=${fmt}`);
         if (!res.ok) {
           showToast('Download failed or file missing', 'err');
           return;
@@ -2487,6 +3357,12 @@
       refreshChatDocBadge();
     }
 
+    function openPostTranslationChat() {
+      const sel = document.getElementById('chatDocSelect');
+      if (sel) sel.value = 'auto';
+      toggleChatDrawer(true);
+    }
+
     function refreshChatDocBadge() {
       const badge = document.getElementById('chatDocBadge');
       const sel = document.getElementById('chatDocSelect');
@@ -2498,7 +3374,9 @@
       const jobName = activeJobData && activeJobData.result && activeJobData.result.filename;
       const docName = reusedFileId && savedDocsById[reusedFileId] && savedDocsById[reusedFileId].filename;
       if (jobName) {
-        badge.textContent = `Document: ${jobName}`;
+        const s = activeJobData.result.source_lang_name || activeJobData.source_lang || '';
+        const t = activeJobData.result.target_lang_name || activeJobData.target_lang || '';
+        badge.textContent = (s && t) ? `Translated: ${jobName} (${s} → ${t})` : `Document: ${jobName}`;
       } else if (docName) {
         badge.textContent = `Document: ${docName}`;
       } else if (reusedFileId) {
@@ -2588,7 +3466,7 @@
       if (!question) return;
 
       if (!token) {
-        appendChatBubble('assistant', 'Please sign in first (top bar, e.g. admin / admin) so I can access your uploaded documents securely.');
+        appendChatBubble('assistant', 'Please sign in to your workspace first so I can access your uploaded documents securely.');
         return;
       }
 

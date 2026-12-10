@@ -36,7 +36,7 @@ def cleanup_expired_artifacts(retention_hours: int | None = None) -> dict[str, A
             .all()
         )
         for job in expired_jobs:
-            for fname in (job.output_pdf, job.output_docx, job.output_txt):
+            for fname in (job.output_pdf, job.output_docx, job.output_txt, f"chat_index_{job.id}.json"):
                 if fname:
                     p = Path(settings.OUTPUT_DIR) / fname
                     if p.exists():

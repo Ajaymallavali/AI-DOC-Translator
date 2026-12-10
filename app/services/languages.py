@@ -355,3 +355,252 @@ def detect_language_from_hints(
             return entry.code, f"Matched '{entry.name}' in document title/metadata."
 
     return None, ""
+
+
+# ---------------------------------------------------------------------------
+# Unified Language Registry (AI-DOC Translator 2.0)
+# ---------------------------------------------------------------------------
+
+NATIVE_NAMES: dict[str, str] = {
+    "eng_Latn": "English",
+    "hin_Deva": "हिन्दी",
+    "tel_Telu": "తెలుగు",
+    "tam_Taml": "தமிழ்",
+    "kan_Knda": "ಕನ್ನಡ",
+    "mal_Mlym": "മലയാളം",
+    "ben_Beng": "বাংলা",
+    "guj_Gujr": "ગુજરાતી",
+    "mar_Deva": "मराठी",
+    "pan_Guru": "ਪੰਜਾਬੀ",
+    "ori_Orya": "ଓଡ଼ିଆ",
+    "asm_Beng": "অসমীয়া",
+    "urd_Arab": "اردو",
+    "nep_Deva": "नेपाली",
+    "sin_Sinh": "සිංහල",
+    "spa_Latn": "Español",
+    "fra_Latn": "Français",
+    "deu_Latn": "Deutsch",
+    "ita_Latn": "Italiano",
+    "por_Latn": "Português",
+    "nld_Latn": "Nederlands",
+    "pol_Latn": "Polski",
+    "ron_Latn": "Română",
+    "ces_Latn": "Čeština",
+    "hun_Latn": "Magyar",
+    "ell_Grek": "Ελληνικά",
+    "swe_Latn": "Svenska",
+    "dan_Latn": "Dansk",
+    "fin_Latn": "Suomi",
+    "nob_Latn": "Norsk",
+    "tur_Latn": "Türkçe",
+    "rus_Cyrl": "Русский",
+    "ukr_Cyrl": "Українська",
+    "ara_Arab": "العربية",
+    "pes_Arab": "فارسی",
+    "heb_Hebr": "עברית",
+    "zho_Hans": "简体中文",
+    "zho_Hant": "繁體中文",
+    "jpn_Jpan": "日本語",
+    "kor_Hang": "한국어",
+    "vie_Latn": "Tiếng Việt",
+    "tha_Thai": "ไทย",
+    "ind_Latn": "Bahasa Indonesia",
+    "zsm_Latn": "Bahasa Melayu",
+    "tgl_Latn": "Filipino",
+}
+
+_WINDOWS_SCRIPT_FONTS: dict[str, tuple[str, ...]] = {
+    "Latn": (r"C:\Windows\Fonts\segoeui.ttf", r"C:\Windows\Fonts\arial.ttf"),
+    "Deva": (r"C:\Windows\Fonts\Nirmala.ttc",),
+    "Telu": (r"C:\Windows\Fonts\Nirmala.ttc",),
+    "Taml": (r"C:\Windows\Fonts\Nirmala.ttc",),
+    "Knda": (r"C:\Windows\Fonts\Nirmala.ttc",),
+    "Mlym": (r"C:\Windows\Fonts\Nirmala.ttc",),
+    "Beng": (r"C:\Windows\Fonts\Nirmala.ttc",),
+    "Gujr": (r"C:\Windows\Fonts\Nirmala.ttc",),
+    "Guru": (r"C:\Windows\Fonts\Nirmala.ttc",),
+    "Orya": (r"C:\Windows\Fonts\Nirmala.ttc",),
+    "Sinh": (r"C:\Windows\Fonts\Nirmala.ttc",),
+    "Jpan": (r"C:\Windows\Fonts\YuGothR.ttc", r"C:\Windows\Fonts\msgothic.ttc"),
+    "Hans": (r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\simsun.ttc"),
+    "Hant": (r"C:\Windows\Fonts\msjh.ttc", r"C:\Windows\Fonts\mingliu.ttc"),
+    "Hang": (r"C:\Windows\Fonts\malgun.ttf",),
+    "Arab": (r"C:\Windows\Fonts\segoeui.ttf", r"C:\Windows\Fonts\tahoma.ttf"),
+    "Hebr": (r"C:\Windows\Fonts\segoeui.ttf", r"C:\Windows\Fonts\arial.ttf"),
+    "Cyrl": (r"C:\Windows\Fonts\segoeui.ttf", r"C:\Windows\Fonts\arial.ttf"),
+    "Grek": (r"C:\Windows\Fonts\segoeui.ttf", r"C:\Windows\Fonts\arial.ttf"),
+    "Thai": (r"C:\Windows\Fonts\LeelawUI.ttf", r"C:\Windows\Fonts\tahoma.ttf"),
+}
+
+
+def _script_font_available(script: str) -> bool:
+    from pathlib import Path
+
+    for path_str in _WINDOWS_SCRIPT_FONTS.get(script, ()):
+        if Path(path_str).exists():
+            return True
+    noto_dir = Path("/usr/share/fonts/truetype/noto")
+    if noto_dir.exists():
+        if script == "Latn" and (noto_dir / "NotoSans-Regular.ttf").exists():
+            return True
+        for p in noto_dir.glob("*"):
+            if script.lower() in p.name.lower():
+                return True
+    # ReportLab / Pillow fallback renders ASCII/Latin safely on any OS
+    return script == "Latn"
+
+
+def get_unified_language_registry(
+    llm_client: Any | None = None,
+    include_ocr_probe: bool = True,
+) -> dict[str, Any]:
+    """
+    Build the dynamic language registry verifying actual runtime support for OCR,
+    translation, and target font rendering across all active providers.
+    """
+    from app.services.llm_client import LLMClient
+
+    client = llm_client or LLMClient()
+    llm_ready = bool(getattr(client, "is_configured", False))
+    llm_label = client.active_label() if llm_ready and hasattr(client, "active_label") else None
+
+    try:
+        from deep_translator import GoogleTranslator  # noqa: F401
+        google_ready = True
+    except Exception:
+        google_ready = False
+
+    ocr_caps: list[Any] = []
+    if include_ocr_probe:
+        try:
+            from app.services.comic.ocr_engine import get_ocr_capabilities
+
+            ocr_caps = [c for c in get_ocr_capabilities(llm_client=client) if getattr(c, "active", False)]
+        except Exception:
+            ocr_caps = []
+
+    active_ocr_langs: set[str] = set()
+    active_ocr_names: list[str] = []
+    for cap in ocr_caps:
+        pname = getattr(cap, "provider", "")
+        active_ocr_names.append(pname)
+        for lang_label in getattr(cap, "languages", []) or []:
+            active_ocr_langs.add(str(lang_label).strip().lower())
+
+    entries: list[dict[str, Any]] = []
+    for item in get_language_catalog():
+        code = item["code"]
+        name = item["name"]
+        base_name = name.split("(")[0].strip().lower()
+        script = code.split("_", 1)[1] if "_" in code else "Latn"
+
+        # Translation providers supporting this language
+        tr_providers: list[str] = []
+        if llm_ready:
+            tr_providers.append(llm_label or "llm")
+        if google_ready:
+            tr_providers.append("google_translator")
+
+        # OCR capability check (never advertise OCR if no active OCR engine handles it)
+        ocr_providers: list[str] = []
+        if ocr_caps:
+            for cap in ocr_caps:
+                langs_low = {str(x).lower() for x in (getattr(cap, "languages", []) or [])}
+                if base_name in langs_low or any(base_name in l for l in langs_low) or "os-installed packs" in langs_low:
+                    ocr_providers.append(getattr(cap, "provider", "ocr"))
+        elif llm_ready and getattr(client, "supports_vision", False):
+            ocr_providers.append("vision_llm")
+
+        render_ok = _script_font_available(script)
+        tr_ok = len(tr_providers) > 0
+        ocr_ok = len(ocr_providers) > 0
+
+        warnings: list[str] = []
+        if not tr_ok:
+            warnings.append("No active translation provider configured")
+        if not render_ok:
+            warnings.append(f"Script font for '{script}' not found locally; PDF fallback may substitute glyphs")
+        if not ocr_ok:
+            warnings.append("No active scanned-page OCR engine for this language (native digital text still works)")
+
+        entries.append(
+            {
+                "code": code,
+                "iso_code": nllb_to_iso(code),
+                "name": name,
+                "native_name": NATIVE_NAMES.get(code, name),
+                "region": item["region"],
+                "script": script,
+                "ocr_available": ocr_ok,
+                "translation_available": tr_ok,
+                "rendering_available": render_ok,
+                "supported_for_standard_doc": tr_ok,
+                "supported_for_comic": tr_ok and ocr_ok,
+                "providers": {
+                    "ocr": ocr_providers,
+                    "translation": tr_providers,
+                },
+                "warning": "; ".join(warnings) if warnings else None,
+            }
+        )
+
+    return {
+        "total": len(entries),
+        "active_translation_engine": llm_label or ("google_translator" if google_ready else "none"),
+        "active_ocr_engines": active_ocr_names,
+        "languages": entries,
+    }
+
+
+def validate_language_pair(
+    source_lang: str,
+    target_lang: str,
+    document_type: str = "standard",
+    registry: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """
+    Validate whether active providers support source -> target for the given workflow.
+    Returns structured validation status, actionable warnings, and suggested alternatives.
+    """
+    reg = registry or get_unified_language_registry()
+    by_code = {row["code"]: row for row in reg.get("languages", [])}
+    src_code = resolve_language_code(source_lang)
+    tgt_code = resolve_language_code(target_lang)
+
+    warnings: list[str] = []
+    blockers: list[str] = []
+
+    if src_code != "auto" and src_code in by_code:
+        src_info = by_code[src_code]
+        if document_type in {"comic", "comic_manga", "scanned"} and not src_info["ocr_available"]:
+            warnings.append(
+                f"Active OCR engines may have limited coverage for scanned '{src_info['name']}' text."
+            )
+
+    tgt_info = by_code.get(tgt_code)
+    if tgt_info:
+        if not tgt_info["translation_available"]:
+            blockers.append(
+                f"No active translation provider can translate into '{tgt_info['name']}'."
+            )
+        if not tgt_info["rendering_available"]:
+            warnings.append(
+                f"System font for '{tgt_info['name']}' ({tgt_info['script']}) was not detected; DOCX/TXT preserve Unicode cleanly, while PDF rendering may need Noto/OS fonts."
+            )
+    elif tgt_code == "auto":
+        blockers.append("Target language cannot be 'auto'.")
+
+    alternatives = [
+        row["code"]
+        for row in reg.get("languages", [])
+        if row["translation_available"] and row["rendering_available"]
+    ][:6]
+
+    return {
+        "valid": len(blockers) == 0,
+        "source_lang": src_code,
+        "target_lang": tgt_code,
+        "blockers": blockers,
+        "warnings": warnings,
+        "suggested_alternatives": alternatives,
+    }
